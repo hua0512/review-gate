@@ -94,9 +94,9 @@ cd review-gate
 pnpm install
 pnpm run typecheck
 pnpm test
-pnpm link --global   # exposes `review-gate` and `review-gate-mcp` on PATH
+pnpm add -g link:.   # exposes `review-gate` and `review-gate-mcp` on PATH (or: npm link)
 ```
-> Prefer not to link globally? Replace `review-gate` with `node <path/to/review-gate>/src/cli.ts` and `review-gate-mcp` with `node <path/to/review-gate>/src/mcp.ts`.
+> On Windows, `pnpm` global bins generate `.cmd` wrappers; when registering MCP servers in clients that spawn with `shell: false`, use `command: "node"` with `args: ["<path/to/review-gate>/src/mcp.ts", "--role", "orchestrator"]`.
 
 ### 2. Install Shared Skills (+ Native Pi Extension)
 ```bash
@@ -113,9 +113,9 @@ review-gate install-skills --force --with-pi-extension
 
 | Client | Setup | Recommended Mode |
 | :--- | :--- | :--- |
-| **Claude Code** | `claude mcp add review-gate -- review-gate-mcp --role orchestrator` | Unified backend (`--backend codex`) + `MCP_TOOL_TIMEOUT=360000` |
-| **Codex CLI** | `codex mcp add review-gate -- review-gate-mcp --role orchestrator` | Unified backend (`--backend claude`) + `tool_timeout_sec = 360` in `~/.codex/config.toml` |
-| **T3 Code** | Add MCP server `review-gate` (`command: "review-gate-mcp"`, `args: ["--role", "orchestrator"]`) | Mode 1: Strong main thread + `delegate_task` · Mode 2: `--backend gate_only` + native async `delegate_task` (full thread visibility, zero timeout risk) |
+| **Claude Code** | `claude mcp add -s user review-gate -- node <path/to/review-gate>/src/mcp.ts --role orchestrator` | Unified backend (`--backend codex`) + `MCP_TOOL_TIMEOUT=360000` |
+| **Codex CLI** | `codex mcp add review-gate -- node <path/to/review-gate>/src/mcp.ts --role orchestrator` | Unified backend (`--backend claude`) + `tool_timeout_sec = 360` in `~/.codex/config.toml` |
+| **T3 Code** | Add MCP server `review-gate` (`command: "node"`, `args: ["<path/to/review-gate>/src/mcp.ts", "--role", "orchestrator"]`) | Mode 1: Strong main thread + `delegate_task` · Mode 2: `--backend gate_only` + native async `delegate_task` (full thread visibility, zero timeout risk) |
 | **Pi** | Run `review-gate install-pi` then `/reload` (or configure `mcp.json` below) | Native `tool_call` scope guard (`ctx.ui.select()` override) + native `gate_*` tools |
 
 <details>
