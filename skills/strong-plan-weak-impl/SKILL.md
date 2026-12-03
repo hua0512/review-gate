@@ -35,7 +35,7 @@ Use this workflow when a **Strong model** owns the architecture/plan and delegat
 - **If status becomes `takeover_required`**:
   1. Run `gate_takeover` (moves status to `takeover_active`, lifting weak-implementer scope lock).
   2. Strong model directly patches the hard module and verifies with `verify_cmd`.
-- **Completion**: After `verify_cmd` passes and spec alignment is confirmed, run `gate_close` to clear `active.json` and prune `refs/agent-gate/<task_id>/*`.
+- **Completion**: Once spec alignment is confirmed, run `gate_approve` / `review-gate approve` (which deterministically verifies `verify_cmd` and Git-tree scope before marking `status = "approved"`), then run `gate_close` to record `final_outcome: "approved"` in `metrics.jsonl`, clear `active.json`, and prune `refs/agent-gate/<task_id>/*`.
 
 ## 4. Prompt Cache & Async Waiting Hygiene
 - **Avoid 5-minute KV Cache expiration tax**: If the Strong planner thread accumulated a large exploration context (80k+ tokens) and the delegated worker runs >5 minutes, the parent KV cache expires and triggers full-price prefill rebuilds. Either:

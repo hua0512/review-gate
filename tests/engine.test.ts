@@ -7,6 +7,7 @@ import { afterEach, describe, it } from "node:test";
 import type { BackendExecutor } from "../src/core/backends.ts";
 import {
   amendTask,
+  approveTask,
   askAdvisor,
   checkScopeForFile,
   closeTask,
@@ -747,5 +748,84 @@ describe("Mode 1: advisor_impl state machine, fingerprinting & lifecycle", () =>
     );
     const firstDone = await firstAdv;
     assert.equal(firstDone.code, "ADVISOR_COACH");
+  });
+
+  it("enforces deterministic verify_cmd + Git-tree scope checks in Mode 1 approveTask and records final_outcome=approved on close", async () => {
+    const dir = createTempGitRepo();
+    const ctx = resolveRepoContext(dir);
+
+    // Rejects Mode 2 tasks (must use review_diff / record_review)
+    initTask(ctx, {
+      task_id: "m2-no-manual-approve",
+      mode: "final_review",
+      contract: { spec_summary: "M2", verify_cmd: "echo ok" },
+    });
+    await assert.rejects(
+      () => approveTask(ctx, undefined, { verifyRunner: okVerify }),
+      (err: unknown) => err instanceof GateError && err.code === "INVALID_MODE",
+    );
+    closeTask(ctx);
+
+    // Mode 1 task
+    initTask(ctx, {
+      task_id: "m1-approve-flow",
+      mode: "advisor_impl",
+      contract: {
+        spec_summary: "Update src/app.ts only",
+        allowed_files: ["src/**"],
+        protected_tests: ["tests/**"],
+        verify_cmd: "echo ok",
+      },
+      runner: { backend: "gate_only", model: "gemini-4-carbon" },
+    });
+
+    // Failing verify_cmd blocks approve
+    const preFail = await approveTask(ctx, undefined, {
+      verifyRunner: failVerify("test failed"),
+    });
+    assert.equal(preFail.ok, false);
+    assert.equal(preFail.code, "PRECHECK_FAILED");
+    assert.equal(preFail.state.status, "in_progress");
+
+    // Unauthorized protected test edit blocks approve while in_progress
+    fs.writeFileSync(path.join(dir, "tests", "app.test.ts"), "export const t = 2;\n");
+    const scopeFail = await approveTask(ctx, undefined, {
+      verifyRunner: okVerify,
+    });
+    assert.equal(scopeFail.ok, false);
+    assert.equal(scopeFail.code, "SCOPE_VIOLATION");
+    assert.equal(scopeFail.state.status, "in_progress");
+
+    // Clean in-scope edit passes approve -> close records final_outcome = "approved"
+    fs.writeFileSync(path.join(dir, "tests", "app.test.ts"), "export const t = 1;\n");
+    fs.writeFileSync(path.join(dir, "src", "app.ts"), "export const v = 2;\n");
+    const approved = await approveTask(ctx, undefined, {
+      verifyRunner: okVerify,
+    });
+    assert.equal(approved.ok, true);
+    assert.equal(approved.code, "APPROVED");
+    assert.equal(approved.state.status, "approved");
+
+    const closed = closeTask(ctx);
+    assert.equal(closed.metricRecorded?.final_outcome, "approved");
+
+    // After takeover, Strong model may edit outside allowed_files and still approve once verify_cmd passes
+    initTask(ctx, {
+      task_id: "m1-takeover-approve",
+      mode: "advisor_impl",
+      contract: {
+        spec_summary: "Takeover edit",
+        allowed_files: ["src/**"],
+        protected_tests: ["tests/**"],
+        verify_cmd: "echo ok",
+      },
+    });
+    takeoverTask(ctx);
+    fs.writeFileSync(path.join(dir, "tests", "app.test.ts"), "export const t = 3;\n");
+    const takeoverApproved = await approveTask(ctx, undefined, {
+      verifyRunner: okVerify,
+    });
+    assert.equal(takeoverApproved.ok, true);
+    assert.equal(takeoverApproved.state.status, "approved");
   });
 });

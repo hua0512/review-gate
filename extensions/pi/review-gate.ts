@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import {
   amendTask,
+  approveTask,
   askAdvisor,
   checkAuthoritativeGitScope,
   checkScopeForFile,
@@ -529,6 +530,31 @@ export function createPiReviewGateExtension(deps?: EngineDeps) {
           typeof params.task_id === "string" ? params.task_id : undefined,
         );
         return { ok: true, state };
+      }),
+    });
+
+    pi.registerTool({
+      name: "gate_approve",
+      label: "Review Gate Approve",
+      description:
+        "Mode 1: Run verify_cmd + authoritative Git-tree scope check and mark task approved before gate_close.",
+      parameters: {
+        type: "object",
+        properties: {
+          cwd: { type: "string" },
+          task_id: { type: "string" },
+        },
+      },
+      execute: wrap(async (params, cwd) => {
+        const repo = resolveRepoContext(cwd);
+        return await approveTask(
+          repo,
+          {
+            task_id:
+              typeof params.task_id === "string" ? params.task_id : undefined,
+          },
+          deps,
+        );
       }),
     });
 

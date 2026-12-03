@@ -190,6 +190,15 @@ export interface GetMetricsOutcome {
   recent: TaskMetricRecord[];
 }
 
+export interface ApproveTaskOutcome {
+  ok: boolean;
+  code: "APPROVED" | "PRECHECK_FAILED" | "SCOPE_VIOLATION";
+  state: TaskState;
+  verify?: VerifyResult;
+  violations?: ScopeCheckResult["violations"];
+  message: string;
+}
+
 export interface ReviewDiffOutcome {
   ok: boolean;
   code:
@@ -381,6 +390,73 @@ export function takeoverTask(
       pending_review: null,
     },
   });
+}
+
+export async function approveTask(
+  ctx: RepoContext,
+  opts?: { task_id?: string },
+  deps?: EngineDeps,
+): Promise<ApproveTaskOutcome> {
+  assertNotRecursiveChild();
+  const state = resolveTaskState(ctx, opts?.task_id);
+
+  if (state.mode !== "advisor_impl") {
+    throw new GateError(
+      "INVALID_MODE",
+      `approve is only valid for mode="advisor_impl"; Mode 2 tasks must be approved via review_diff / record_review.`,
+    );
+  }
+
+  if (state.status !== "in_progress" && state.status !== "takeover_active") {
+    throw new GateError(
+      "INVALID_STATUS",
+      `Cannot approve task "${state.task_id}" in status "${state.status}" (expected "in_progress" or "takeover_active").`,
+    );
+  }
+
+  // Deterministic anti-rubber-stamp verification: verify_cmd must pass first.
+  const verifyFn = deps?.verifyRunner ?? runVerifyCommand;
+  const verify = await verifyFn(ctx.repoRoot, state.contract.verify_cmd);
+  if (!verify.ok) {
+    return {
+      ok: false,
+      code: "PRECHECK_FAILED",
+      state,
+      verify,
+      message: `Cannot approve: verify_cmd failed (exit=${String(verify.exitCode)}, timedOut=${verify.timedOut}).`,
+    };
+  }
+
+  // Enforce authoritative Git-tree scope while in_progress (lifted only after explicit takeover).
+  if (state.status === "in_progress") {
+    const { scope } = checkAuthoritativeGitScope(ctx, state, {
+      nocase: deps?.nocase,
+    });
+    if (!scope.ok) {
+      return {
+        ok: false,
+        code: "SCOPE_VIOLATION",
+        state,
+        verify,
+        violations: scope.violations,
+        message:
+          "Cannot approve: authoritative Git-tree scope check failed. Revert unauthorized changes, amend contract, or run takeover.",
+      };
+    }
+  }
+
+  const saved = writeTaskState(ctx, {
+    ...state,
+    status: "approved",
+  });
+
+  return {
+    ok: true,
+    code: "APPROVED",
+    state: saved,
+    verify,
+    message: `Mode 1 task "${saved.task_id}" verified and approved. Run close to record telemetry and clean up refs.`,
+  };
 }
 
 export function closeTask(

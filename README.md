@@ -134,7 +134,7 @@ In `~/.pi/agent/mcp.json` (or `.pi/mcp.json`), then `/reload`:
 }
 ```
 
-When mounting MCP for an **isolated weak-implementer session**, pass `--role implementer`. This hides privileged lifecycle and approval tools (`gate_init`, `gate_amend`, `gate_takeover`, `gate_close`, `gate_prepare_review`, `gate_record_review`, `gate_metrics`, `gate_prune`) so implementers can never self-approve or rewrite contracts.
+When mounting MCP for an **isolated weak-implementer session**, pass `--role implementer`. This hides privileged lifecycle and approval tools (`gate_init`, `gate_amend`, `gate_takeover`, `gate_approve`, `gate_close`, `gate_prepare_review`, `gate_record_review`, `gate_metrics`, `gate_prune`) so implementers can never self-approve or rewrite contracts.
 
 </details>
 
@@ -239,6 +239,7 @@ review-gate check-scope --git
 review-gate advisor --trigger repeated_verify_failure --question "TS2345 persists"
 review-gate amend --allow "src/auth/**" --allow "src/types.ts"
 review-gate takeover
+review-gate approve
 review-gate close
 
 # Mode 2: Single Model Impl -> Strong Final Review
@@ -280,6 +281,7 @@ review-gate mcp --role orchestrator|implementer
 | `gate_init` | `orchestrator` only | Initialize task, snapshot `base_tree`, set worktree `active.json` |
 | `gate_amend` | `orchestrator` only | Update contract or runner config without resetting round/advisor history |
 | `gate_takeover` | `orchestrator` only | Transition to `takeover_active`, lifting implementer scope lock |
+| `gate_approve` | `orchestrator` only | Mode 1: verify `verify_cmd` + Git-tree scope and mark `approved` before closing |
 | `gate_close` | `orchestrator` only | Record telemetry to `metrics.jsonl`, clear `active.json`, delete pinned refs |
 | `gate_prepare_review` | `orchestrator` only | Gate-Only: run pre-checks, snapshot tree, issue `{ round, tree_sha, nonce, prompt, schema }` |
 | `gate_record_review` | `orchestrator` only | Gate-Only: verify tamper-binding token, validate schema + R2 partition, advance state |

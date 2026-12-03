@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { parseArgs } from "node:util";
 import {
   amendTask,
+  approveTask,
   askAdvisor,
   checkAuthoritativeGitScope,
   checkScopeForFile,
@@ -60,6 +61,7 @@ Commands:
   init            Create task, snapshot base_tree, bind worktree active_task
   amend           Update contract/runner on an active task
   takeover        Transition task to takeover_active (lifts implementer scope lock)
+  approve         Mode 1: Verify contract (verify_cmd + Git scope) and mark approved
   close           Close task, clear active_task, prune refs/agent-gate/<id>/*
   status          Show active/specified task state & current Git scope check
   check-scope     Check --file <path> or --git working tree against contract
@@ -285,6 +287,22 @@ async function main(): Promise<void> {
     const ctx = resolveRepoContext(parsed.values.cwd);
     const state = takeoverTask(ctx, parsed.values["task-id"]);
     printJson({ ok: true, state });
+    return;
+  }
+
+  if (command === "approve") {
+    const parsed = parseArgs({
+      args: rest,
+      options: {
+        cwd: { type: "string" },
+        "task-id": { type: "string" },
+      },
+      strict: true,
+    });
+    const ctx = resolveRepoContext(parsed.values.cwd);
+    const res = await approveTask(ctx, { task_id: parsed.values["task-id"] });
+    printJson(res);
+    process.exitCode = res.ok ? 0 : 2;
     return;
   }
 

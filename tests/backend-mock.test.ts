@@ -203,6 +203,7 @@ describe("backends, OpenAI-strict schemas, stdin piping & MCP role filtering", (
       "gate_init",
       "gate_amend",
       "gate_takeover",
+      "gate_approve",
       "gate_close",
       "gate_prepare_review",
       "gate_record_review",

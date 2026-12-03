@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import {
   amendTask,
+  approveTask,
   askAdvisor,
   checkAuthoritativeGitScope,
   checkScopeForFile,
@@ -403,6 +404,19 @@ export function createReviewGateMcpServer(
         const ctx = resolveRepoContext(args.cwd ?? defaultCwd);
         const state = takeoverTask(ctx, args.task_id);
         return { ok: true, state };
+      },
+    );
+
+    register(
+      "gate_approve",
+      "Mode 1: Deterministically verify verify_cmd and authoritative Git-tree scope, then mark the task approved before gate_close.",
+      {
+        cwd: z.string().optional(),
+        task_id: z.string().optional(),
+      },
+      async (args) => {
+        const ctx = resolveRepoContext(args.cwd ?? defaultCwd);
+        return await approveTask(ctx, { task_id: args.task_id }, deps);
       },
     );
 
