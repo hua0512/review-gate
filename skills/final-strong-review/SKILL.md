@@ -9,7 +9,11 @@ Use this workflow when one model plans and implements a change, and an **indepen
 
 ## 1. Setup & Pre-Review Gate
 
-1. At task start (before editing), initialize the gate with `gate_init` / `review-gate init --mode final_review --spec ... --verify ...` (plus `--non-goal`, optional `--allow`/`--protect-test`, and `--backend codex|claude|gate_only` with explicit `--model`/`--effort`).
+0. **Handling vague human prompts (read-only discovery first)**:
+   - Do **not** ask the user to list file paths or test commands when their prompt only states a goal or bug symptom. Inspect the repo read-only first to locate root cause and infer `verify_cmd` from project manifests (`package.json`, `Cargo.toml`, `pyproject.toml`, etc.).
+   - Ask at most 1–2 concise questions **only** when product requirements are genuinely ambiguous.
+   - In Mode 2, **leave `allowed_files` empty (`[]`)** whenever the exact edit footprint cannot be predicted upfront — `review-gate` will still enforce `verify_cmd`, `protected_tests`, and the 2-round Strong Reviewer diff audit.
+1. Right before making edits, initialize the gate with `gate_init` / `review-gate init --mode final_review --spec ... --verify ...` (plus `--non-goal`, optional `--allow`/`--protect-test`, and `--backend codex|claude|gate_only` with explicit `--model`/`--effort`).
 2. Complete implementation and ensure `verify_cmd` passes locally. `review-gate` will **refuse to invoke the Strong reviewer** if `verify_cmd` fails, scope is violated, or the non-CRLF diff is empty (without consuming a review round).
 
 ## 2. Two-Round Review Protocol (Hard Cap = 2)

@@ -7,8 +7,12 @@ description: Use when the user wants a stronger model to author a contracted pla
 
 Use this workflow when a **Strong model** owns the architecture/plan and delegates routine coding to a **weaker/faster model**, keeping deterministic guardrails enforced by `review-gate`.
 
-## 1. Strong Planner Phase (Before Delegation)
+## 1. Strong Planner Phase (Read-Only Discovery → Contract → `gate_init`)
 
+0. **Handling vague human prompts (never ask the user for file globs)**:
+   - Users usually state goals or symptoms, not exact file paths. Perform **read-only repository discovery first** (search/read code and build/test configs) to identify affected modules, existing tests to protect, and the right `verify_cmd`.
+   - Ask at most 1–2 concise clarifying questions **only** if product behavior/intent itself is genuinely ambiguous.
+   - Run `gate_init` **after** discovery is complete and right before delegating edits (if discovery later misses a file, the implementer escalates via `scope_or_api_conflict` and the orchestrator expands scope explicitly via `gate_amend`).
 1. Author a concrete, unambiguous plan with a **Frozen Contract**:
    - `spec_summary`: exact requirements and expected behavior.
    - `non_goals`: explicit out-of-scope items (never expand mid-task).
