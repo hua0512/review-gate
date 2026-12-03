@@ -1,0 +1,31 @@
+{
+  "name": "review-gate",
+  "version": "0.1.0",
+  "description": "Deterministic cross-agent boundary & review gate (CLI + MCP + Skills) for Claude Code, Codex CLI, T3 Code, and Pi",
+  "license": "MIT",
+  "repository": "https://github.com/hua0512/review-gate",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "review-gate": "./src/cli.ts",
+    "review-gate-mcp": "./src/mcp.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "cli": "node src/cli.ts",
+    "mcp": "node src/mcp.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "picomatch": "^4.0.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/picomatch": "^4.0.0",
+    "typescript": "^5.9.0"
+  }
+}
