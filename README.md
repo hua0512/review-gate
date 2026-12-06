@@ -128,15 +128,27 @@ In `~/.pi/agent/mcp.json` (or `.pi/mcp.json`), then `/reload`:
     "review-gate": {
       "command": "review-gate-mcp",
       "args": ["--role", "orchestrator"],
-      "exposure": "direct"
+      "exposure": "deferred"
     }
   }
 }
 ```
+> `"exposure": "deferred"` keeps `review-gate` schemas out of the initial prompt until Pi's `tool_search` loads them on demand (you can also use `"codemode"` or `"codemode-deferred"`).
 
 When mounting MCP for an **isolated weak-implementer session**, pass `--role implementer`. This hides privileged lifecycle and approval tools (`gate_init`, `gate_amend`, `gate_takeover`, `gate_approve`, `gate_close`, `gate_prepare_review`, `gate_record_review`, `gate_metrics`, `gate_prune`) so implementers can never self-approve or rewrite contracts.
 
 </details>
+
+### 4. Lazy / Deferred MCP Loading (Zero Prompt-Cache Tax)
+
+`review-gate` deliberately keeps its MCP tool list **static per role** (never emitting mid-session `notifications/tools/list_changed`, which invalidates KV prompt-cache prefixes) and advertises concise static MCP `instructions` + `ToolAnnotations` so **client-side deferred tool search** discovers `gate_*` reliably on first lookup:
+
+| Client | Native Lazy / Deferred Mechanism | Recommended Config |
+| :--- | :--- | :--- |
+| **Claude Code** | Native `ToolSearch` deferral (`ENABLE_TOOL_SEARCH=true` or `auto:N`) | Keep `ENABLE_TOOL_SEARCH=true` and add `MCP_TOOL_TIMEOUT=360000` in `~/.claude/settings.json` `env`; leave `alwaysLoad` unset on `review-gate`. |
+| **Codex CLI (≥ 0.172)** | Built-in `mcp_lazy_stdio_startup` (defers stdio process spawn until first call) + automatic MCP tool deferral (`deferred_tool_world_state`) | Add `tool_timeout_sec = 360` under `[mcp_servers.review-gate]` in `~/.codex/config.toml`; leave `required` unset so lazy stdio startup stays active. *(Optional: set `enabled = false` globally and enable per repo in `.codex/config.toml`.)* |
+| **Pi (v1+)** | Native `exposure: "deferred"` / `"codemode"` / `"codemode-deferred"` | Use `"exposure": "deferred"` in `~/.pi/agent/mcp.json` (or use `review-gate install-pi` for native extension + `tool_call` scope guard). |
+| **T3 Code** | Claude Code & Codex threads inherit each provider's native deferral; providers that load MCP tools eagerly (e.g. Antigravity) load ~2.1k tokens for 13 `orchestrator` tools (~580 tokens for `--role implementer`) | Keep enabled globally, or set global `enabled: false` and opt in per project via `t3_mcp_server_update` with `projectId` (`{ enabled: true }`). |
 
 ---
 

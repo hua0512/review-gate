@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import {
@@ -64,6 +65,13 @@ interface ProgressExtra {
 }
 
 const DEFAULT_PROGRESS_INTERVAL_MS = 15_000;
+
+const SERVER_INSTRUCTIONS: Record<McpRole, string> = {
+  orchestrator:
+    "Deterministic multi-model plan/review gate (tools: gate_*). Use for bounded Mode 1 strong-advisor/weak-implementer contracts (gate_init, gate_check_scope, gate_ask_advisor, gate_amend, gate_takeover, gate_approve, gate_close), bounded Mode 2 2-round final code review (gate_init, gate_review_diff, or gate_prepare_review + gate_record_review for gate_only/T3 delegate_task), and telemetry/maintenance (gate_status, gate_metrics, gate_prune).",
+  implementer:
+    "Implementer-scoped review-gate tools (gate_status, gate_check_scope, gate_ask_advisor, gate_review_diff). Check scope before editing, consult gate_ask_advisor on structural blockers, or trigger gate_review_diff after verify_cmd passes.",
+};
 
 async function withProgressHeartbeat<T>(
   toolName: string,
@@ -167,10 +175,15 @@ export function createReviewGateMcpServer(
   const progressIntervalMs =
     opts?.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
 
-  const server = new McpServer({
-    name: "review-gate",
-    version: "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "review-gate",
+      version: "0.1.0",
+    },
+    {
+      instructions: SERVER_INSTRUCTIONS[role],
+    },
+  );
   const registeredTools: string[] = [];
 
   const register = <T extends z.ZodRawShape>(
@@ -178,13 +191,13 @@ export function createReviewGateMcpServer(
     description: string,
     shape: T,
     fn: (args: z.infer<z.ZodObject<T>>) => Promise<unknown> | unknown,
-    toolOpts?: { emitHeartbeat?: boolean },
+    toolOpts?: { emitHeartbeat?: boolean; annotations?: ToolAnnotations },
   ) => {
     registeredTools.push(name);
     const inputSchema = z.object(shape);
     server.registerTool(
       name,
-      { description, inputSchema },
+      { description, inputSchema, annotations: toolOpts?.annotations },
       async (rawArgs: unknown, extra: unknown) => {
         const parsed = inputSchema.parse(rawArgs);
         return await wrapTool(
@@ -234,6 +247,14 @@ export function createReviewGateMcpServer(
         tasks: allTasks,
       };
     },
+    {
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
   );
 
   register(
@@ -267,6 +288,14 @@ export function createReviewGateMcpServer(
         violations: scope.violations,
       };
     },
+    {
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
   );
 
   register(
@@ -292,7 +321,15 @@ export function createReviewGateMcpServer(
         deps,
       );
     },
-    { emitHeartbeat: true },
+    {
+      emitHeartbeat: true,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
   );
 
   register(
@@ -306,7 +343,15 @@ export function createReviewGateMcpServer(
       const ctx = resolveRepoContext(args.cwd ?? defaultCwd);
       return await reviewDiff(ctx, { task_id: args.task_id }, deps);
     },
-    { emitHeartbeat: true },
+    {
+      emitHeartbeat: true,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
   );
 
   // --- Orchestrator-only tools (hidden from --role implementer to prevent self-approval or contract tampering) ---
@@ -351,6 +396,14 @@ export function createReviewGateMcpServer(
         });
         return { ok: true, state };
       },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
     );
 
     register(
@@ -391,6 +444,14 @@ export function createReviewGateMcpServer(
         });
         return { ok: true, state };
       },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
     );
 
     register(
@@ -405,6 +466,14 @@ export function createReviewGateMcpServer(
         const state = takeoverTask(ctx, args.task_id);
         return { ok: true, state };
       },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
     );
 
     register(
@@ -417,6 +486,14 @@ export function createReviewGateMcpServer(
       async (args) => {
         const ctx = resolveRepoContext(args.cwd ?? defaultCwd);
         return await approveTask(ctx, { task_id: args.task_id }, deps);
+      },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
       },
     );
 
@@ -432,6 +509,14 @@ export function createReviewGateMcpServer(
         const res = closeTask(ctx, args.task_id);
         return { ok: true, ...res };
       },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
     );
 
     register(
@@ -444,6 +529,14 @@ export function createReviewGateMcpServer(
       async (args) => {
         const ctx = resolveRepoContext(args.cwd ?? defaultCwd);
         return await prepareReview(ctx, { task_id: args.task_id }, deps);
+      },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
       },
     );
 
@@ -467,6 +560,14 @@ export function createReviewGateMcpServer(
           nonce: args.nonce,
           review: args.review,
         });
+      },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
       },
     );
 
@@ -526,6 +627,14 @@ export function createReviewGateMcpServer(
         }
         return res;
       },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
     );
 
     register(
@@ -544,6 +653,14 @@ export function createReviewGateMcpServer(
           dry_run: args.dry_run,
           include_active: args.include_active,
         });
+      },
+      {
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
       },
     );
   }
