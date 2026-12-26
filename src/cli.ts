@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { queueStatus, runCargo } from "../skills/cargo-fast-feedback/scripts/queue.mjs";
 import fs from "node:fs";
 import { PLAN_RUNNERS, planVerification } from "./core/verification.ts";
 import { parseArgs } from "node:util";
@@ -63,6 +64,8 @@ Verification options for init/amend: --verify-timeout SECONDS (default 120), --v
 
 Commands:
   init            Create task, snapshot base_tree, bind worktree active_task
+  cargo           Run Cargo with automatic local scheduling (cargo check -p NAME)
+  queue           Show local Cargo reservations and waiters
   plan            Suggest focused checks (--runner cargo|nextest|shell [--file PATH ...] [--concurrency N])
   verify          Check scope and run the fixed command without reviewing (--fresh ignores a receipt)
   amend           Update contract/runner on an active task
@@ -113,6 +116,21 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
+  if (command === "queue") {
+    printJson(await queueStatus());
+    return;
+  }
+  if (command === "cargo") {
+    assertNotRecursiveChild();
+    try {
+      process.exitCode = await runCargo(rest);
+    } catch (error) {
+      if (!(error instanceof Error && "exitCode" in error && error.exitCode === 75)) throw error;
+      console.error(error.message);
+      process.exitCode = 75;
+    }
+    return;
+  }
   if (command === "mcp") {
     const parsed = parseArgs({
       args: rest,

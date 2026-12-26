@@ -35,9 +35,11 @@ Let review, prepare or approval run the contract. If a separate pass is useful, 
 
 ## Share a machine
 
-Run budget on the build host just before launch. Count simultaneous independent Rust verification runs with --concurrency (default 1). Several editing workers sharing one verifier count as one. Queue runs above batchSize. The helper does not schedule processes.
+On Node 24+ with built-in SQLite, prefer the project's queued Cargo entrypoint. Otherwise run `review-gate cargo check --tests` or `node HELPER cargo check --tests` from the checkout root, substituting the chosen Cargo arguments. Inspect `review-gate queue` or `node HELPER queue`. Kettu sessions and other clients using the same machine, platform and home directory share reservations. Never nest queue wrappers.
 
-Use cargoBuildJobs for CARGO_BUILD_JOBS and testThreads for NEXTEST_TEST_THREADS or the standard test harness's RUST_TEST_THREADS. Apply only for the current command and keep tighter project, service or runner limits. The estimate reserves roughly a quarter of CPU capacity and 1 GiB of memory with 2 GiB per build job. Below 3 GiB available even one large link may fail. Recheck before another batch.
+- The queue serializes a checkout and budgets concurrent checkouts automatically. It samples raw Cargo process counts when possible. It cannot enforce limits on external processes. Keep tighter positive environment limits and avoid overriding them with job or thread flags.
+- Exit 75 with a duplicate notice means another session owns those arguments in that checkout. Check its evidence. Never claim a pass based on contention. Gate contracts use their own evidence. Simple direct `cargo ...` verification contracts queue automatically. For compound commands wrap each Cargo invocation explicitly.
+- When scheduling manually, run `budget --concurrency N` on the build host. Count simultaneous verification runs, ignore idle worktrees, queue runs above batchSize, and apply cargoBuildJobs and testThreads per run. Below 3 GiB available even one large link may fail.
 
 ## Diagnose remaining waits
 

@@ -14,7 +14,10 @@ flowchart TB
     F --> B
     B --> G["Git 快照、范围与轮次检查"]
     G --> H["verification.ts<br/>任务锁、结果复用、验证计数"]
-    H --> I["verify.ts<br/>PowerShell / Bash 执行命令"]
+    H --> Q{"单条 Cargo 命令？"}
+    Q -- "是" --> R["本机排队与资源分配"]
+    R --> I
+    Q -- "否" --> I["verify.ts<br/>PowerShell / Bash 执行命令"]
     I --> H
     H --> J["独立评审或 Mode 1 审批"]
     H <--> K[("当前 worktree 的任务状态")]
@@ -142,11 +145,25 @@ review-gate metrics --format html --open
 
 ## 四、低配机器与并行任务
 
-在编译机器上执行 `review-gate plan --runner nextest --concurrency 3`，表示这台机器预计同时验证三项任务。空闲的 worktree 不计入。多个编辑者共用一个验证者时按一项计算。
+### 在 Kettu 里使用
 
-- 每批最多启动 `budget.batchSize` 个任务。其余由协调方排队，下一批开始前重新估算。
-- 在启动 Gate 的终端中按建议设置 `CARGO_BUILD_JOBS` 与 `NEXTEST_TEST_THREADS`。普通 Cargo 测试使用 `RUST_TEST_THREADS`。已有更严格的限制时保留它。MCP 服务使用启动它时的环境。
-- 例如预算为 2 个编译任务、1 个测试线程时，PowerShell 中分别执行 `$env:CARGO_BUILD_JOBS = "2"`、`$env:NEXTEST_TEST_THREADS = "1"`。预算是建议值。Gate 不会自动调整系统环境、启动队列或清理 Cargo 缓存。
+将以下约定写入项目的 `AGENTS.md`，并在根目录 `CLAUDE.md` 用 `@AGENTS.md` 引用它。让已有会话重新读取项目规则。新建的工作树需要包含这些文件。
+
+> Rust 修改完成后，按项目要求选择验证范围。从工作树根目录使用 `review-gate cargo <参数>` 执行。涉及认证、计费或并发安全时，在修改前按 final-strong-review 建立验证约定。Gate 负责的命令无需提前重复运行。
+
+各会话可以独立编辑。验证时，Agent 在各自的工作树执行命令，例如
+
+```bash
+review-gate cargo check --tests
+review-gate cargo nextest run --workspace
+review-gate queue
+```
+
+- **排队**　同一台机器、同一用户目录和系统平台的进程共用 `~/.review-gate/queue/` 下的 SQLite 文件。无需常驻服务。任务按登记顺序分配资源，同一工作目录串行。可用资源不足时等待，最长约 30 分钟。命令结束后释放资源。若会话异常退出，下次查询或调度会在确认父进程和记录的子进程均已退出后回收名额。
+- **分配**　按照当前 CPU、可用内存和已有预留分配资源。每批合计最多 8 个测试线程。仅向子进程传递 `CARGO_BUILD_JOBS`、`NEXTEST_TEST_THREADS` 和 `RUST_TEST_THREADS`，保留已有更低的正整数上限。不要额外指定覆盖预算的 `-j` 或 `--test-threads`。手工估算仍可使用 `plan --concurrency N`。
+- **重复请求**　同一目录、相同参数的交互命令正在执行或排队时，第二次请求返回 75 并提示持有者 PID。检查原会话的结果，不能据此判定通过。不同工作树、不同任务独立验证。队列只保存目录与参数的摘要、进程号、排队时间和资源数。
+- **Gate 验证**　将 `--verify` 设为简单的单条 `cargo ...` 命令，CLI、MCP 和 Pi 会自动排队，获得资源后开始计算验证超时。含管道、变量或多个步骤的脚本应在每一步显式调用 `review-gate cargo`，这时脚本超时包含排队时间。独立验证和结果复用仍遵循下一节的条件。
+- **边界**　队列尽量通过系统进程名估计直接运行的 Cargo 带来的负载，无法控制这些进程。不同系统、WSL、容器及远程主机可能使用不同队列。进程列表不可用时只依据本机预算和已登记的任务。队列需要 Node 24+ 内置 SQLite 和可写的本地用户目录。
 
 ## 五、复用条件与例外
 

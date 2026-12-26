@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
+import { queueStatus, runCargo } from "./queue.mjs";
 import path from "node:path";
 import { parseConcurrency, verificationBudget } from "./budget.mjs";
 
@@ -121,13 +122,15 @@ function main([command, ...args]) {
     return { budget: verificationBudget(concurrency), ...plan(files, nextest) };
   }
   throw new Error(
-    "Usage: cargo-fast.mjs budget [--concurrency N] | plan [--nextest] [--concurrency N] -- FILE...",
+    "Usage: cargo-fast.mjs cargo <args...> | queue | budget [--concurrency N] | plan [--nextest] [--concurrency N] -- FILE...",
   );
 }
 
 try {
-  console.log(JSON.stringify(main(process.argv.slice(2)), null, 2));
+  const [command, ...args] = process.argv.slice(2);
+  if (command === "cargo") process.exitCode = await runCargo(args);
+  else console.log(JSON.stringify(command === "queue" ? await queueStatus() : main([command, ...args]), null, 2));
 } catch (error) {
   console.error(error.message);
-  process.exitCode = 1;
+  process.exitCode = error.exitCode ?? 1;
 }

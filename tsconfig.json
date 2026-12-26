@@ -5,6 +5,7 @@
     "moduleResolution": "NodeNext",
     "lib": ["ES2024"],
     "strict": true,
+    "allowJs": true,
     "noEmit": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,

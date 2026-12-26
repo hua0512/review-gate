@@ -1,3 +1,4 @@
+import { acquireCargo } from "../../skills/cargo-fast-feedback/scripts/queue.mjs";
 import { spawn, spawnSync } from "node:child_process";
 
 export interface VerifyOptions {
@@ -72,6 +73,27 @@ export async function runVerifyCommand(
   verifyCmd: string,
   opts?: VerifyOptions,
 ): Promise<VerifyResult> {
+  // Queue direct Cargo contracts for all frontends. A wrapper owns its own
+  // lease. Never wrap a compound command that might acquire a second lease.
+  if (!/^\s*cargo\s+[^;&|`$<>\r\n]+$/i.test(verifyCmd)) {
+    return execute(repoRoot, verifyCmd, opts);
+  }
+  const lease = await acquireCargo({ cwd: repoRoot, env: { ...process.env, ...opts?.env } });
+  try {
+    return await execute(repoRoot, verifyCmd, {
+      ...opts, env: { ...opts?.env, ...lease.env },
+    }, lease.track);
+  } finally {
+    lease.release();
+  }
+}
+
+async function execute(
+  repoRoot: string,
+  verifyCmd: string,
+  opts?: VerifyOptions,
+  track?: (pid: number) => void,
+): Promise<VerifyResult> {
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxOutputBytes = opts?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const start = Date.now();
@@ -100,6 +122,8 @@ export async function runVerifyCommand(
         CI: "1",
       },
     });
+
+    if (child.pid) track?.(child.pid);
 
     const timer = setTimeout(() => {
       timedOut = true;

@@ -31,6 +31,16 @@ Run `review`, `prepare` or `approve` directly for one verification pass. For ear
 
 Only for deterministic checks with known inputs, opt into `--verify-cache 300` (seconds, default 0). Successful receipts belong to one task and worktree. Reuse requires matching Git tree, contract, environment digest and runtime identity, including detected Rust tool versions for direct Cargo commands. Ignored files, external tools and services may change independently. Leave caching disabled for those checks. Use `verify --fresh` to force a new run. Metrics report executed time, hits, failures and timeouts on close.
 
+### Local Cargo queue for Kettu and other agent hosts
+
+Use `review-gate cargo check -p my-crate` or `review-gate cargo nextest run --workspace` in the checkout that owns the edits. Inspect running and waiting processes with `review-gate queue`. No daemon or manual concurrency count is needed. Use Node 24+ with built-in SQLite enabled.
+
+For automatic routing, put the following in the project's `AGENTS.md`. A root `CLAUDE.md` containing `@AGENTS.md` can share it with Claude Code.
+
+> Batch Rust edits. Run verification from the checkout root through `review-gate cargo <args>`. Preserve project checks, runner and service isolation. For high-risk changes initialize final review before editing. Keep the Gate contract as a single direct `cargo ...` command. Run checks outside that contract separately.
+
+Direct Cargo contracts in the CLI, MCP and Pi share the queue. A shell pipeline or compound script should call the wrapper for each Cargo step. The queue only controls participating processes under the same local account and home directory. Raw Cargo processes are a best-effort load signal. See the [queue guide](docs/verification.zh-CN.md#四低配机器与并行任务) for limits and duplicate handling.
+
 ## Two Governed Workflows
 
 ```mermaid
