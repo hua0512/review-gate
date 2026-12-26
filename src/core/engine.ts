@@ -30,6 +30,7 @@ import {
   ReviewVerdictSchema,
   RunnerConfigSchema,
   TaskContractSchema,
+  VerificationSchema,
   assertValidTaskId,
   type AdvisorResult,
   type AdvisorTriggerKind,
@@ -58,7 +59,8 @@ import {
   writeTaskState,
   type RepoContext,
 } from "./state.ts";
-import { runVerifyCommand, type VerifyResult } from "./verify.ts";
+import type { VerifyResult } from "./verify.ts";
+import { verifyTree } from "./verification.ts";
 
 export interface EngineDeps {
   backend?: BackendExecutor;
@@ -293,6 +295,8 @@ export function initTask(ctx: RepoContext, input: InitTaskInput): TaskState {
     allowed_files: input.contract.allowed_files ?? [],
     protected_tests: input.contract.protected_tests ?? [],
     verify_cmd: input.contract.verify_cmd,
+    verify_timeout_sec: input.contract.verify_timeout_sec,
+    verify_cache_sec: input.contract.verify_cache_sec,
   });
 
   const runner = RunnerConfigSchema.parse({
@@ -321,6 +325,7 @@ export function initTask(ctx: RepoContext, input: InitTaskInput): TaskState {
     updated_at: now,
     runner,
     contract,
+    verification: VerificationSchema.parse({}),
     git: {
       base_tree: baseTree,
       r1_tree: null,
@@ -366,6 +371,8 @@ export function amendTask(ctx: RepoContext, input: AmendTaskInput): TaskState {
   return writeTaskState(ctx, {
     ...state,
     contract: nextContract,
+    verification: { ...state.verification, receipt: null },
+    mode2: { ...state.mode2, pending_review: null },
     runner: nextRunner,
   });
 }
@@ -385,11 +392,46 @@ export function takeoverTask(
   return writeTaskState(ctx, {
     ...state,
     status: "takeover_active",
+    verification: { ...state.verification, receipt: null },
     mode2: {
       ...state.mode2,
       pending_review: null,
     },
   });
+}
+
+type VerificationOutcome =
+  | { ok: true; code: "VERIFIED"; state: TaskState; verify: VerifyResult; message: string }
+  | (ApproveTaskOutcome & { ok: false; code: "PRECHECK_FAILED" | "SCOPE_VIOLATION" });
+
+async function verifyScopedTask(
+  ctx: RepoContext, state: TaskState, deps?: EngineDeps, force = false,
+): Promise<VerificationOutcome> {
+  const tree = snapshotWorkingTree(ctx, state.task_id);
+  if (state.status !== "takeover_active") {
+    const { scope } = checkAuthoritativeGitScope(ctx, state, { currentTree: tree, nocase: deps?.nocase });
+    if (!scope.ok) return {
+      ok: false, code: "SCOPE_VIOLATION", state, violations: scope.violations,
+      message: "Resolve scope violations before verification.",
+    };
+  }
+  const checked = await verifyTree(ctx, state, tree, deps?.verifyRunner, force);
+  if (!checked.verify.ok) return {
+    ...checked, ok: false, code: "PRECHECK_FAILED",
+    message: `Verification failed (exit=${checked.verify.exitCode}, timedOut=${checked.verify.timedOut}).`,
+  };
+  return { ...checked, ok: true, code: "VERIFIED", message: "Verification passed." };
+}
+
+export async function verifyTask(
+  ctx: RepoContext, opts?: { task_id?: string; fresh?: boolean }, deps?: EngineDeps,
+): Promise<VerificationOutcome> {
+  assertNotRecursiveChild();
+  const state = resolveTaskState(ctx, opts?.task_id);
+  if (state.status !== "in_progress" && state.status !== "takeover_active") {
+    throw new GateError("INVALID_STATUS", "Only active tasks can be verified.");
+  }
+  return verifyScopedTask(ctx, state, deps, opts?.fresh);
 }
 
 export async function approveTask(
@@ -398,7 +440,7 @@ export async function approveTask(
   deps?: EngineDeps,
 ): Promise<ApproveTaskOutcome> {
   assertNotRecursiveChild();
-  const state = resolveTaskState(ctx, opts?.task_id);
+  let state = resolveTaskState(ctx, opts?.task_id);
 
   if (state.mode !== "advisor_impl") {
     throw new GateError(
@@ -414,36 +456,10 @@ export async function approveTask(
     );
   }
 
-  // Deterministic anti-rubber-stamp verification: verify_cmd must pass first.
-  const verifyFn = deps?.verifyRunner ?? runVerifyCommand;
-  const verify = await verifyFn(ctx.repoRoot, state.contract.verify_cmd);
-  if (!verify.ok) {
-    return {
-      ok: false,
-      code: "PRECHECK_FAILED",
-      state,
-      verify,
-      message: `Cannot approve: verify_cmd failed (exit=${String(verify.exitCode)}, timedOut=${verify.timedOut}).`,
-    };
-  }
-
-  // Enforce authoritative Git-tree scope while in_progress (lifted only after explicit takeover).
-  if (state.status === "in_progress") {
-    const { scope } = checkAuthoritativeGitScope(ctx, state, {
-      nocase: deps?.nocase,
-    });
-    if (!scope.ok) {
-      return {
-        ok: false,
-        code: "SCOPE_VIOLATION",
-        state,
-        verify,
-        violations: scope.violations,
-        message:
-          "Cannot approve: authoritative Git-tree scope check failed. Revert unauthorized changes, amend contract, or run takeover.",
-      };
-    }
-  }
+  const checked = await verifyScopedTask(ctx, state, deps);
+  if (!checked.ok) return checked;
+  const { verify } = checked;
+  state = checked.state;
 
   const saved = writeTaskState(ctx, {
     ...state,
@@ -481,6 +497,7 @@ export function closeTask(
   const saved = writeTaskState(ctx, {
     ...state,
     status: "closed",
+    verification: { ...state.verification, receipt: null },
     mode2: {
       ...state.mode2,
       pending_review: null,
@@ -714,15 +731,19 @@ function buildAdvisorPrompt(
     sections.push(
       "",
       "## Latest Verify Command Result",
-      `- ok: ${verify.ok}, exit_code: ${String(verify.exitCode)}, timed_out: ${verify.timedOut}`,
-      "### stderr",
-      "```",
-      verify.stderr || "(empty)",
-      "```",
-      "### stdout",
-      "```",
-      verify.stdout || "(empty)",
-      "```",
+      `- ok: ${verify.ok}, exit_code: ${String(verify.exitCode)}, timed_out: ${verify.timedOut}, reused: ${!!verify.cached}`,
+      ...(verify.cached
+        ? ["Previous verification passed. Output was not retained."]
+        : [
+            "### stderr",
+            "```",
+            verify.stderr || "(empty)",
+            "```",
+            "### stdout",
+            "```",
+            verify.stdout || "(empty)",
+            "```",
+          ]),
     );
   }
 
@@ -814,7 +835,7 @@ function buildReviewPrompt(
       "(All changed files were excluded lockfiles/generated assets; see --stat above.)",
     "```",
     "",
-    `*(Pre-check duration: ${verify.durationMs}ms)*`,
+    `*(Verification: ${verify.cached ? "reused" : "executed"}, original duration ${verify.originalDurationMs ?? verify.durationMs}ms)*`,
   );
 
   return sections.join("\n");
@@ -907,8 +928,9 @@ async function runAskAdvisorLocked(
     input.trigger_kind === "repeated_verify_failure" ||
     input.trigger_kind === "final_spec_check"
   ) {
-    const verifyFn = deps?.verifyRunner ?? runVerifyCommand;
-    verify = await verifyFn(ctx.repoRoot, state.contract.verify_cmd);
+    ({ state, verify } = await verifyTree(
+      ctx, state, currentTree, deps?.verifyRunner, input.trigger_kind === "repeated_verify_failure",
+    ));
     verifyExitCode = verify.exitCode;
     fingerprintSource = `${verify.stderr}\n${verify.stdout}`;
 
@@ -1029,6 +1051,9 @@ async function runAskAdvisorLocked(
       ? state.mode1.blocker_fingerprints
       : [...state.mode1.blocker_fingerprints, fingerprint];
 
+  if (JSON.stringify(readTaskState(ctx, state.task_id)) !== JSON.stringify(state)) {
+    throw new GateError("TASK_CHANGED", "Task changed during advisor call. Retry with the current state.");
+  }
   const saved = writeTaskState(ctx, {
     ...state,
     status: nextStatus,
@@ -1083,7 +1108,7 @@ export async function prepareReview(
   deps?: EngineDeps,
 ): Promise<PrepareReviewOutcome> {
   assertNotRecursiveChild();
-  const state = resolveTaskState(ctx, opts?.task_id);
+  let state = resolveTaskState(ctx, opts?.task_id);
 
   if (state.mode !== "final_review") {
     throw new GateError(
@@ -1110,20 +1135,6 @@ export async function prepareReview(
     };
   }
 
-  // 1. Mandatory verify_cmd pre-check
-  const verifyFn = deps?.verifyRunner ?? runVerifyCommand;
-  const verify = await verifyFn(ctx.repoRoot, state.contract.verify_cmd);
-  if (!verify.ok) {
-    return {
-      ok: false,
-      code: "PRECHECK_FAILED",
-      state,
-      verify,
-      message: `verify_cmd failed (exit=${String(verify.exitCode)}, timedOut=${verify.timedOut}). Reviewer NOT invoked and round NOT consumed.`,
-    };
-  }
-
-  // 2. Snapshot current working tree and run authoritative scope check
   const currentTree = snapshotWorkingTree(ctx, state.task_id);
   const { scope } = checkAuthoritativeGitScope(ctx, state, {
     currentTree,
@@ -1134,7 +1145,6 @@ export async function prepareReview(
       ok: false,
       code: "SCOPE_VIOLATION",
       state,
-      verify,
       violations: scope.violations,
       message:
         "Authoritative Git-tree scope check failed before review. Round NOT consumed.",
@@ -1152,17 +1162,26 @@ export async function prepareReview(
     );
   }
 
-  // 3. Reject empty or CRLF-only diffs without burning a round
+  // Reject empty or CRLF-only diffs without burning a round
   if (isDiffEmptyIgnoreCr(ctx.repoRoot, fromTree, currentTree)) {
     return {
       ok: false,
       code: nextRound === 1 ? "NO_CHANGES_SINCE_BASE" : "NO_CHANGES_SINCE_R1",
       state,
-      verify,
       message:
         nextRound === 1
           ? "No non-CRLF changes found since base_tree. Round 1 NOT consumed."
           : "No non-CRLF changes found since r1_tree. Round 2 NOT consumed.",
+    };
+  }
+
+  const checked = await verifyTree(ctx, state, currentTree, deps?.verifyRunner);
+  const { verify } = checked;
+  state = checked.state;
+  if (!verify.ok) {
+    return {
+      ok: false, code: "PRECHECK_FAILED", state, verify,
+      message: `verify_cmd failed (exit=${verify.exitCode}, timedOut=${verify.timedOut}). Reviewer NOT invoked and round NOT consumed.`,
     };
   }
 
@@ -1334,7 +1353,7 @@ export function recordReview(
     } else {
       nextStatus = "in_progress";
       code = "REVISE_P0_ONLY";
-      message = `Round 1 found ${verdict.p0_blockers.length} P0 blocker(s). Fix ONLY P0 items, pass verify_cmd, then run Round 2 verify-only review.`;
+      message = `Round 1 found ${verdict.p0_blockers.length} P0 blocker(s). Fix ONLY P0 items, then run Round 2 verify-only review.`;
     }
   } else {
     const r1Count = r1P0Ids.length;
@@ -1477,14 +1496,11 @@ async function runReviewDiffInner(
       verify: prepared.verify,
     };
   } catch (err) {
-    // Clear pending_review so a subsequent retry can cleanly re-prepare, WITHOUT advancing review_round!
-    const cleaned = writeTaskState(ctx, {
-      ...state,
-      mode2: {
-        ...state.mode2,
-        pending_review: null,
-      },
-    });
+    // A concurrent amendment or another preparation owns its own pending token.
+    const live = readTaskState(ctx, state.task_id);
+    const cleaned = live.mode2.pending_review?.nonce === prepared.nonce
+      ? writeTaskState(ctx, { ...live, mode2: { ...live.mode2, pending_review: null } })
+      : live;
     const msg = err instanceof Error ? err.message : String(err);
     return {
       ok: false,

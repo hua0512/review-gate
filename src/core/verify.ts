@@ -13,9 +13,11 @@ export interface VerifyResult {
   stdout: string;
   stderr: string;
   durationMs: number;
+  cached?: boolean;
+  originalDurationMs?: number;
 }
 
-const DEFAULT_TIMEOUT_MS = 120_000;
+export const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024;
 const INTERNAL_CAPTURE_CAP = 256 * 1024;
 

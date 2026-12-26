@@ -21,6 +21,7 @@ export interface InstallSkillsResult {
 }
 
 const SKILL_NAMES = [
+  "cargo-fast-feedback",
   "strong-plan-weak-impl",
   "final-strong-review",
   "review-gate-metrics",

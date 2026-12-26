@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cargo Fast Feedback"
+  short_description: "Reduce Rust build and test wait times across projects"
+  default_prompt: "Use $cargo-fast-feedback to choose a focused Cargo verification plan and size it for this machine."

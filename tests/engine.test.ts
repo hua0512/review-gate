@@ -17,12 +17,15 @@ import {
   recordReview,
   reviewDiff,
   takeoverTask,
+  verifyTask,
+  getMetrics,
 } from "../src/core/engine.ts";
 import {
   GateError,
   readActivePointer,
   readTaskState,
   resolveRepoContext,
+  writeTaskState,
 } from "../src/core/state.ts";
 import type { VerifyResult } from "../src/core/verify.ts";
 
@@ -827,5 +830,103 @@ describe("Mode 1: advisor_impl state machine, fingerprinting & lifecycle", () =>
     });
     assert.equal(takeoverApproved.ok, true);
     assert.equal(takeoverApproved.state.status, "approved");
+  });
+});
+
+describe("Verification evidence", () => {
+  it("reuses deterministic successes, invalidates on change, and records actual runs on close", async () => {
+    const dir = createTempGitRepo();
+    const ctx = resolveRepoContext(dir);
+    const env = process.env;
+    process.env = Object.fromEntries(Object.entries(env).filter(([name]) => !name.endsWith("_URL")));
+    try {
+      initTask(ctx, {
+        task_id: "reuse", mode: "advisor_impl",
+        contract: {
+          spec_summary: "Check a pure transformation", verify_cmd: "echo ok",
+          verify_cache_sec: 60, verify_timeout_sec: 901, allowed_files: ["src/**"],
+        },
+      });
+      const calls: number[] = [];
+      const deps = {
+        verifyRunner: async (_root: string, _cmd: string, opts?: { timeoutMs?: number }) => {
+          calls.push(opts!.timeoutMs!);
+          return okVerify();
+        },
+      };
+      const first = await verifyTask(ctx, {}, deps);
+      assert.equal(first.verify?.cached, false);
+      const again = await verifyTask(ctx, {}, deps);
+      assert.equal(again.verify?.cached, true);
+      assert.equal(again.verify?.stdout, "");
+      assert.deepEqual(calls, [901000]);
+      writeTaskState(ctx, {
+        ...again.state,
+        verification: {
+          ...again.state.verification,
+          receipt: { ...again.state.verification.receipt!, finished_ms: Date.now() - 61000 },
+        },
+      });
+      assert.equal((await verifyTask(ctx, {}, deps)).verify?.cached, false);
+      process.env.TEST_BUILD_FEATURE = "new";
+      assert.equal((await verifyTask(ctx, {}, deps)).verify?.cached, false);
+      fs.writeFileSync(path.join(dir, "src", "app.ts"), "export const v = 2;");
+      assert.equal((await verifyTask(ctx, {}, deps)).verify?.cached, false);
+      amendTask(ctx, { contract: { verify_cmd: "echo changed" } });
+      assert.equal((await verifyTask(ctx, {}, deps)).verify?.cached, false);
+      const failed = await verifyTask(ctx, { fresh: true }, { verifyRunner: failVerify("failed") });
+      assert.equal(failed.state.verification.receipt, null);
+      assert.equal((await verifyTask(ctx, {}, deps)).verify?.cached, false);
+      process.env.DATABASE_URL = "external-service";
+      assert.equal((await verifyTask(ctx, {}, deps)).state.verification.receipt, null);
+      delete process.env.DATABASE_URL;
+      await askAdvisor(ctx, { trigger_kind: "final_spec_check", question: "Ready?" }, deps);
+      const approved = await approveTask(ctx, {}, deps);
+      assert.equal(approved.verify?.cached, true);
+      assert.equal(approved.code, "APPROVED");
+      closeTask(ctx);
+      const summary = getMetrics(ctx).summary.verification;
+      assert.equal(summary.hits, 2);
+      assert.equal(summary.runs, calls.length + 1);
+      assert.equal(summary.failures, 1);
+      assert.equal(summary.duration_ms, summary.runs * 10);
+    } finally {
+      process.env = env;
+    }
+  });
+
+  it("checks scope and diff before compiling and rejects edits and competing runs during verification", async () => {
+    const dir = createTempGitRepo();
+    const ctx = resolveRepoContext(dir);
+    initTask(ctx, {
+      task_id: "race", mode: "final_review",
+      contract: { spec_summary: "Only src", verify_cmd: "echo ok", allowed_files: ["src/**"] },
+    });
+    let calls = 0;
+    const deps = { verifyRunner: async () => { calls++; return okVerify(); } };
+    assert.equal((await prepareReview(ctx, {}, deps)).code, "NO_CHANGES_SINCE_BASE");
+    const extra = path.join(dir, "outside.txt");
+    fs.writeFileSync(extra, "out");
+    assert.equal((await prepareReview(ctx, {}, deps)).code, "SCOPE_VIOLATION");
+    assert.equal(calls, 0);
+    fs.unlinkSync(extra);
+    const src = path.join(dir, "src", "app.ts");
+    fs.writeFileSync(src, "v2");
+    await assert.rejects(prepareReview(ctx, {}, { verifyRunner: async () => {
+      await assert.rejects(verifyTask(ctx, {}, deps), { code: "CONCURRENT_RUN_IN_PROGRESS" });
+      fs.writeFileSync(src, "v3");
+      return okVerify();
+    } }), { code: "TREE_CHANGED" });
+    assert.equal(readTaskState(ctx, "race").mode2.pending_review, null);
+    await assert.rejects(prepareReview(ctx, {}, { verifyRunner: async () => {
+      amendTask(ctx, { contract: { verify_cmd: "echo updated" } });
+      return okVerify();
+    } }), { code: "TASK_CHANGED" });
+    const pass = await prepareReview(ctx, {}, deps);
+    assert.equal(pass.round, 1);
+    assert.equal(pass.state.contract.verify_cmd, "echo updated");
+    amendTask(ctx, { contract: { verify_timeout_sec: 900 } });
+    assert.equal(readTaskState(ctx, "race").mode2.pending_review, null);
+    assert.equal(calls, 1);
   });
 });

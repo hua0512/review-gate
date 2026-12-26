@@ -2,7 +2,7 @@
 
 **Deterministic boundary & review gate for multi-model AI coding agents.**
 
-`CLI` · `MCP Server` · `Pi Native Extension` · `3 Intent-Driven Skills` · `Zero-Build TypeScript (Node ≥ 24)` · `Windows / WSL / macOS / Linux`
+`CLI` · `MCP Server` · `Pi Native Extension` · `4 shared skills` · `Zero-Build TypeScript (Node ≥ 24)` · `Windows / WSL / macOS / Linux`
 
 > Stop unbounded plan/code review ping-pong, weak-implementer scope drift, and silent prompt-cache tax.  
 > `review-gate` moves loop caps, Git-tree diff slicing, scope enforcement, and regression circuit breakers out of fragile prompts and into deterministic code — shared seamlessly across **Claude Code**, **Codex CLI**, **T3 Code**, and **Pi**.
@@ -21,6 +21,16 @@ LLM-driven review loops fail predictably without hard code boundaries:
 
 ---
 
+## Verification planning and reuse
+
+[中文教程 · 架构、流程与实战](docs/verification.zh-CN.md)
+
+Use `review-gate plan --runner nextest --file tests/api.rs` to suggest targets before init, or omit files after editing to use the task diff. Choose `cargo` for standard Cargo tests. The planner uses frozen metadata and returns argument arrays, resource recommendations and coverage warnings. Review the suggestions before choosing the fixed `--verify` command. Other languages continue to use project shell commands directly.
+
+Run `review`, `prepare` or `approve` directly for one verification pass. For earlier feedback use `review-gate verify` without spending a review round. Set `--verify-timeout 900` on init or amend to allow a longer build independently of the model timeout.
+
+Only for deterministic checks with known inputs, opt into `--verify-cache 300` (seconds, default 0). Successful receipts belong to one task and worktree. Reuse requires matching Git tree, contract, environment digest and runtime identity, including detected Rust tool versions for direct Cargo commands. Ignored files, external tools and services may change independently. Leave caching disabled for those checks. Use `verify --fresh` to force a new run. Metrics report executed time, hits, failures and timeouts on close.
+
 ## Two Governed Workflows
 
 ```mermaid
@@ -37,7 +47,7 @@ flowchart LR
 
   subgraph M2["Mode 2 · final_review (Single Model Impl -> Strong Final Review)"]
     direction LR
-    P2["Init Spec + Verify Cmd"] --> I2["Implement + Pass verify_cmd"]
+    P2["Init Spec + Verify Cmd"] --> I2["Implement → scope & diff → verify"]
     I2 --> R1["Round 1 Full Diff Review"]
     R1 -->|"0 P0 + approve"| OK["APPROVED"]
     R1 -->|"ambiguity"| H1["ESCALATE_HUMAN"]
@@ -69,13 +79,15 @@ flowchart TD
   T3 -.->|"gate_only + native async delegate_task"| CORE
   PI["Pi Coding Agent"] --> EXT["extensions/pi/review-gate.ts (tool_call guard + native tools)"]
 
-  SK["~/.agents/skills/ (3 Intent-Driven SKILL.md)"] -.-> CC
+  SK["~/.agents/skills/ (4 shared skills)"] -.-> CC
   SK -.-> CX
   SK -.-> T3
   SK -.-> PI
   MCP --> CORE["src/core/ · Single TypeScript Engine"]
   EXT --> CORE
 
+  CORE --> PLAN["Cargo Fast Feedback · target selection and resource budget"]
+  CORE --> VERIFY["Verification · task lock, snapshot check and optional result reuse"]
   CORE --> STATE["{git-dir}/agent-gate/ (tasks, active.json, metrics.jsonl)"]
   CORE --> REFS["refs/agent-gate/{task_id}/* (immutable write-tree snapshots)"]
   CORE --> RUN["Hardened Backends: codex exec | claude -p | gate_only"]
@@ -85,13 +97,13 @@ flowchart TD
 
 ## Quick Start
 
-Requires **Node ≥ 24** (runs `.ts` natively with `erasableSyntaxOnly: true` — zero build step).
+Use Git, **Node ≥ 24**, pnpm and PowerShell 7 on Windows or Bash on POSIX. Cargo is only needed for Rust planning. Install cargo-nextest to execute Nextest commands.
 
 ### 1. Clone, Test & Link Globally
 ```bash
 git clone https://github.com/hua0512/review-gate.git review-gate
 cd review-gate
-pnpm install
+pnpm install --frozen-lockfile
 pnpm run typecheck
 pnpm test
 pnpm add -g link:.   # exposes `review-gate` and `review-gate-mcp` on PATH (or: npm link)
@@ -99,14 +111,25 @@ pnpm add -g link:.   # exposes `review-gate` and `review-gate-mcp` on PATH (or: 
 > On Windows, `pnpm` global bins generate `.cmd` wrappers; when registering MCP servers in clients that spawn with `shell: false`, use `command: "node"` with `args: ["<path/to/review-gate>/src/mcp.ts", "--role", "orchestrator"]`.
 
 ### 2. Install Shared Skills (+ Native Pi Extension)
+
+| Skill | When to use it |
+| --- | --- |
+| [cargo-fast-feedback](skills/cargo-fast-feedback/SKILL.md) | Choose focused Cargo test targets and size concurrent builds |
+| [strong-plan-weak-impl](skills/strong-plan-weak-impl/SKILL.md) | Delegate implementation under a fixed scope with an advisor |
+| [final-strong-review](skills/final-strong-review/SKILL.md) | Review a verified diff with an independent reviewer |
+| [review-gate-metrics](skills/review-gate-metrics/SKILL.md) | Inspect verification and review outcomes, or prune completed tasks |
+
+
 ```bash
-# Installs 3 skills to ~/.agents/skills/ and links ~/.claude/skills/ & ~/.pi/agent/skills/
+# Installs 4 skills to ~/.agents/skills/ and links ~/.claude/skills/ & ~/.pi/agent/skills/
 # (unprivileged NTFS junctions on Windows; POSIX symlinks on macOS/Linux/WSL)
-review-gate install-skills --force
+review-gate install-skills
 
 # Include the native Pi extension shim (~/.pi/agent/extensions/review-gate.ts):
-review-gate install-skills --force --with-pi-extension
+review-gate install-skills --with-pi-extension
 ```
+Keep the checkout in place for the global link. To update, run `git pull --ff-only`, `pnpm install --frozen-lockfile` and `review-gate install-skills` from that checkout. Back up any local edits to bundled skills first. Use `--force` only to replace existing skill directories and links.
+
 > Using both Windows native and WSL on the same machine? Run `install-skills` once in Windows and once inside WSL so each `$HOME` keeps native links.
 
 ### 3. Connect Your Clients
@@ -135,7 +158,7 @@ In `~/.pi/agent/mcp.json` (or `.pi/mcp.json`), then `/reload`:
 ```
 > `"exposure": "deferred"` keeps `review-gate` schemas out of the initial prompt until Pi's `tool_search` loads them on demand (you can also use `"codemode"` or `"codemode-deferred"`).
 
-When mounting MCP for an **isolated weak-implementer session**, pass `--role implementer`. This hides privileged lifecycle and approval tools (`gate_init`, `gate_amend`, `gate_takeover`, `gate_approve`, `gate_close`, `gate_prepare_review`, `gate_record_review`, `gate_metrics`, `gate_prune`) so implementers can never self-approve or rewrite contracts.
+When mounting MCP for an **isolated weak-implementer session**, pass `--role implementer`. This hides privileged lifecycle and approval tools (`gate_plan`, `gate_verify`, `gate_init`, `gate_amend`, `gate_takeover`, `gate_approve`, `gate_close`, `gate_prepare_review`, `gate_record_review`, `gate_metrics`, `gate_prune`) so implementers can never self-approve or rewrite contracts.
 
 </details>
 
@@ -148,7 +171,7 @@ When mounting MCP for an **isolated weak-implementer session**, pass `--role imp
 | **Claude Code** | Native `ToolSearch` deferral (`ENABLE_TOOL_SEARCH=true` or `auto:N`) | Keep `ENABLE_TOOL_SEARCH=true` and add `MCP_TOOL_TIMEOUT=360000` in `~/.claude/settings.json` `env`; leave `alwaysLoad` unset on `review-gate`. |
 | **Codex CLI (≥ 0.172)** | Built-in `mcp_lazy_stdio_startup` (defers stdio process spawn until first call) + automatic MCP tool deferral (`deferred_tool_world_state`) | Add `tool_timeout_sec = 360` under `[mcp_servers.review-gate]` in `~/.codex/config.toml`; leave `required` unset so lazy stdio startup stays active. *(Optional: set `enabled = false` globally and enable per repo in `.codex/config.toml`.)* |
 | **Pi (v1+)** | Native `exposure: "deferred"` / `"codemode"` / `"codemode-deferred"` | Use `"exposure": "deferred"` in `~/.pi/agent/mcp.json` (or use `review-gate install-pi` for native extension + `tool_call` scope guard). |
-| **T3 Code** | Claude Code & Codex threads inherit each provider's native deferral; providers that load MCP tools eagerly (e.g. Antigravity) load ~2.1k tokens for 13 `orchestrator` tools (~580 tokens for `--role implementer`) | Keep enabled globally, or set global `enabled: false` and opt in per project via `t3_mcp_server_update` with `projectId` (`{ enabled: true }`). |
+| **T3 Code** | Claude Code & Codex threads inherit each provider's native deferral; providers that load MCP tools eagerly (e.g. Antigravity) load 15 `orchestrator` tools or 4 `implementer` tools | Keep enabled globally, or set global `enabled: false` and opt in per project via `t3_mcp_server_update` with `projectId` (`{ enabled: true }`). |
 
 ---
 
@@ -274,7 +297,7 @@ review-gate prune --older-than-days 7 --dry-run
 review-gate prune --older-than-days 7
 
 # Installation & Adapters
-review-gate install-skills --force [--with-pi-extension]
+review-gate install-skills [--force] [--with-pi-extension]
 review-gate install-pi
 review-gate mcp --role orchestrator|implementer
 ```
@@ -289,7 +312,9 @@ review-gate mcp --role orchestrator|implementer
 | `gate_status` | `orchestrator`, `implementer` | Inspect active task state, worktree pointer, and Git scope summary |
 | `gate_check_scope` | `orchestrator`, `implementer` | Validate a file path or full working-tree diff against the contract |
 | `gate_ask_advisor` | `orchestrator`, `implementer` | Mode 1 bounded advisor call with fingerprint stagnation detection & MCP heartbeat |
-| `gate_review_diff` | `orchestrator`, `implementer` | Mode 2 unified backend review (`verify_cmd` → snapshot → strong CLI reviewer) with heartbeat & dedup |
+| `gate_plan` | `orchestrator` only | Plan Cargo or nextest targets, or inspect the shell contract |
+| `gate_verify` | `orchestrator` only | Run verification without review or approval. Use `fresh: true` to bypass reuse |
+| `gate_review_diff` | `orchestrator`, `implementer` | Mode 2 unified backend review (snapshot → scope & diff → verification → strong CLI reviewer) with heartbeat & dedup |
 | `gate_init` | `orchestrator` only | Initialize task, snapshot `base_tree`, set worktree `active.json` |
 | `gate_amend` | `orchestrator` only | Update contract or runner config without resetting round/advisor history |
 | `gate_takeover` | `orchestrator` only | Transition to `takeover_active`, lifting implementer scope lock |

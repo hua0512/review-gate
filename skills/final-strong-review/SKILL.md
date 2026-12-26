@@ -13,8 +13,9 @@ Use this workflow when one model plans and implements a change, and an **indepen
    - Do **not** ask the user to list file paths or test commands when their prompt only states a goal or bug symptom. Inspect the repo read-only first to locate root cause and infer `verify_cmd` from project manifests (`package.json`, `Cargo.toml`, `pyproject.toml`, etc.).
    - Ask at most 1–2 concise questions **only** when product requirements are genuinely ambiguous.
    - In Mode 2, **leave `allowed_files` empty (`[]`)** whenever the exact edit footprint cannot be predicted upfront — `review-gate` will still enforce `verify_cmd`, `protected_tests`, and the 2-round Strong Reviewer diff audit.
-1. Right before making edits, initialize the gate with `gate_init` / `review-gate init --mode final_review --spec ... --verify ...` (plus `--non-goal`, optional `--allow`/`--protect-test`, and `--backend codex|claude|gate_only` with explicit `--model`/`--effort`).
-2. Complete implementation and ensure `verify_cmd` passes locally. `review-gate` will **refuse to invoke the Strong reviewer** if `verify_cmd` fails, scope is violated, or the non-CRLF diff is empty (without consuming a review round).
+1. For Rust, use `gate_plan` with `runner: "nextest"` or `"cargo"` and planned files before init, or inspect the actual task diff after editing. Check feature and coverage warnings. Keep project-required checks in the contract.
+2. Right before making edits, initialize the gate with `gate_init` / `review-gate init --mode final_review --spec ... --verify ...` (plus `--non-goal`, optional `--allow`/`--protect-test`, and `--backend codex|claude|gate_only` with explicit `--model`/`--effort`).
+3. Go straight to review or prepare once implementation is ready. Both verify the contract. For earlier feedback use `gate_verify` instead of manually repeating the full command. Set `verify_timeout_sec` independently from model timeouts. Enable `verify_cache_sec` only for deterministic checks with known inputs and no service dependencies. `review-gate` will **refuse to invoke the Strong reviewer** if `verify_cmd` fails, scope is violated, or the non-CRLF diff is empty (without consuming a review round).
 
 ## 2. Two-Round Review Protocol (Hard Cap = 2)
 
@@ -31,7 +32,7 @@ Use this workflow when one model plans and implements a change, and an **indepen
   - **Only P0 (`bug | missing_req | security | broken_api | ambiguity`) blocks approval.** P1 suggestions are non-blocking notes and NEVER trigger another round.
   - `verdict == "approve"` with 0 P0s → **`approved`** (done!).
   - Any `ambiguity` / `escalate_human` → **`escalate_human`** (stop immediately and ask the user).
-  - Otherwise → fix **ONLY P0 items**, re-run `verify_cmd`, then run Round 2.
+  - Otherwise → fix **ONLY P0 items**, then start Round 2. The gate verifies the updated tree.
 - **Round 2 (Verify-Only Incremental Review)**:
   - Reviews **only** `r1_tree..r2_tree` against the Round 1 P0 checklist + `spec_summary` + `non_goals`.
   - Every Round 1 P0 ID must be partitioned into `resolved_ids` XOR remaining `p0_blockers`.

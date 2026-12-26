@@ -6,6 +6,7 @@ import {
   BACKEND_KINDS,
   TASK_MODES,
   TASK_STATUSES,
+  VerificationStatsSchema,
   type TaskState,
 } from "./schema.ts";
 import type { RepoContext } from "./state.ts";
@@ -13,6 +14,7 @@ import type { RepoContext } from "./state.ts";
 export const TaskMetricRecordSchema = z
   .object({
     task_id: z.string().min(1),
+    verification: VerificationStatsSchema.default({}),
     created_at: z.string().min(1),
     closed_at: z.string().min(1),
     duration_sec: z.number().nonnegative(),
@@ -50,6 +52,7 @@ export interface BackendModelBreakdown {
 
 export interface MetricsSummary {
   total_tasks: number;
+  verification: TaskMetricRecord["verification"] & { hit_rate: number | null };
   by_mode: Record<string, number>;
   by_outcome: Record<string, number>;
   mode1: {
@@ -112,6 +115,7 @@ export function buildTaskMetricRecord(
 
   return TaskMetricRecordSchema.parse({
     task_id: state.task_id,
+    verification: state.verification.stats,
     created_at: state.created_at,
     closed_at: closedAtIso,
     duration_sec: durationSec,
@@ -172,6 +176,7 @@ function avg(values: readonly number[]): number | null {
 export function summarizeMetrics(
   records: readonly TaskMetricRecord[],
 ): MetricsSummary {
+  const stats = VerificationStatsSchema.parse({});
   const byMode: Record<string, number> = {};
   const byOutcome: Record<string, number> = {};
 
@@ -180,6 +185,9 @@ export function summarizeMetrics(
   const grouped = new Map<string, TaskMetricRecord[]>();
 
   for (const r of records) {
+    for (const key of Object.keys(stats) as (keyof typeof stats)[]) {
+      stats[key] += r.verification[key];
+    }
     byMode[r.mode] = (byMode[r.mode] ?? 0) + 1;
     byOutcome[r.final_outcome] = (byOutcome[r.final_outcome] ?? 0) + 1;
     if (r.mode === "advisor_impl") m1Records.push(r);
@@ -248,6 +256,10 @@ export function summarizeMetrics(
 
   return {
     total_tasks: records.length,
+    verification: {
+      ...stats,
+      hit_rate: stats.hits + stats.runs ? round4(stats.hits / (stats.hits + stats.runs)) : null,
+    },
     by_mode: byMode,
     by_outcome: byOutcome,
     mode1: {

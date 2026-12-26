@@ -76,6 +76,7 @@ export function renderMetricsMarkdown(
     "| Metric | Value |",
     "| :--- | :--- |",
     `| Total Closed Tasks | ${summary.total_tasks} (Mode 1: ${summary.mode1.tasks}, Mode 2: ${summary.mode2.tasks}) |`,
+    `| Verification | ${summary.verification.runs} runs · ${summary.verification.duration_ms} ms · ${summary.verification.hits} reused (${fmtPct(summary.verification.hit_rate)}) · ${summary.verification.failures} failed · ${summary.verification.timeouts} timed out |`,
     `| Mode 2 Approval Rate | ${fmtPct(summary.mode2.approval_rate)} (R1 First-Pass: ${fmtPct(summary.mode2.r1_first_pass_rate)}) |`,
     `| RCO Critique Utility (R1→R2 P0 Resolved) | ${fmtPct(summary.mode2.avg_r1_to_r2_resolution_rate)} |`,
     `| Mode 2 Rollback / Takeover Rate | ${fmtPct(summary.mode2.rollback_rate)} / ${fmtPct(summary.mode2.takeover_rate)} |`,
@@ -566,6 +567,11 @@ export function renderMetricsHtml(
         </div>
         <div class="kpi-sub">Avg Calls · Takeover ${fmtPct(summary.mode1.takeover_rate)}</div>
       </div>
+    </div>
+
+    <div class="box section">
+      <div class="section-title">Verification</div>
+      <div class="kpi-sub">${summary.verification.runs} runs · ${summary.verification.duration_ms} ms · ${summary.verification.hits} reused (${fmtPct(summary.verification.hit_rate)}) · ${summary.verification.failures} failed · ${summary.verification.timeouts} timed out</div>
     </div>
 
     <div class="two-col">

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { PLAN_RUNNERS, planVerification } from "../../src/core/verification.ts";
 import {
   amendTask,
   approveTask,
@@ -13,6 +14,7 @@ import {
   recordReview,
   reviewDiff,
   takeoverTask,
+  verifyTask,
   type EngineDeps,
 } from "../../src/core/engine.ts";
 import {
@@ -285,6 +287,41 @@ export function createPiReviewGateExtension(deps?: EngineDeps) {
     });
 
     pi.registerTool({
+      name: "gate_plan",
+      label: "Review Gate Plan",
+      description: "Suggest Cargo checks or show the fixed shell verification command.",
+      parameters: {
+        type: "object", required: ["runner"],
+        properties: {
+          cwd: { type: "string" }, task_id: { type: "string" },
+          runner: { type: "string", enum: [...PLAN_RUNNERS] },
+          files: { type: "array", items: { type: "string" } },
+          concurrency: { type: "integer", minimum: 1 },
+        },
+      },
+      execute: wrap((params, cwd) => planVerification(resolveRepoContext(cwd), {
+        runner: params.runner as typeof PLAN_RUNNERS[number],
+        task_id: params.task_id as string | undefined,
+        files: params.files as string[] | undefined,
+        concurrency: params.concurrency as number | undefined,
+      })),
+    });
+
+    pi.registerTool({
+      name: "gate_verify",
+      label: "Review Gate Verify",
+      description: "Run the contracted check without approving or consuming a review round.",
+      parameters: {
+        type: "object", properties: {
+          cwd: { type: "string" }, task_id: { type: "string" }, fresh: { type: "boolean" },
+        },
+      },
+      execute: wrap((params, cwd) => verifyTask(resolveRepoContext(cwd), {
+        task_id: params.task_id as string | undefined, fresh: params.fresh === true,
+      }, deps)),
+    });
+
+    pi.registerTool({
       name: "gate_init",
       label: "Review Gate Init",
       description:
@@ -298,6 +335,8 @@ export function createPiReviewGateExtension(deps?: EngineDeps) {
           mode: { type: "string", enum: [...TASK_MODES] },
           spec_summary: { type: "string" },
           verify_cmd: { type: "string" },
+          verify_timeout_sec: { type: "integer", minimum: 1, maximum: 86400 },
+          verify_cache_sec: { type: "integer", minimum: 0, maximum: 3600 },
           non_goals: { type: "array", items: { type: "string" } },
           allowed_files: { type: "array", items: { type: "string" } },
           protected_tests: { type: "array", items: { type: "string" } },
@@ -316,6 +355,8 @@ export function createPiReviewGateExtension(deps?: EngineDeps) {
           contract: {
             spec_summary: String(params.spec_summary),
             verify_cmd: String(params.verify_cmd),
+            verify_timeout_sec: params.verify_timeout_sec as number | undefined,
+            verify_cache_sec: params.verify_cache_sec as number | undefined,
             non_goals: (params.non_goals as string[] | undefined) ?? [],
             allowed_files: (params.allowed_files as string[] | undefined) ?? [],
             protected_tests:
@@ -410,7 +451,7 @@ export function createPiReviewGateExtension(deps?: EngineDeps) {
       name: "gate_review_diff",
       label: "Review Gate Diff Review",
       description:
-        "Mode 2: Run verify_cmd, scope check, snapshot tree, and clean-slate Strong Model review (max 2 rounds).",
+        "Mode 2: Check scope and diff, verify the same tree, and clean-slate Strong Model review (max 2 rounds).",
       parameters: {
         type: "object",
         properties: {

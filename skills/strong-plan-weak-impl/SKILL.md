@@ -18,7 +18,7 @@ Use this workflow when a **Strong model** owns the architecture/plan and delegat
    - `non_goals`: explicit out-of-scope items (never expand mid-task).
    - `allowed_files`: narrow glob list of files the implementer may create/edit.
    - `protected_tests`: existing tests that must NOT be altered to make checks pass.
-   - `verify_cmd`: single deterministic build/typecheck/test command.
+   - `verify_cmd`: single deterministic build/typecheck/test command. Use `gate_plan` for Rust target suggestions. Keep required coverage. Set `verify_timeout_sec` for long builds and opt into `verify_cache_sec` only for self-contained, deterministic checks. The final spec check and approval can reuse the same successful result.
 2. Initialize the gate via `gate_init` (MCP) or `review-gate init --mode advisor_impl ...` so `base_tree` is snapshotted into `<git-dir>/agent-gate/` before delegation.
 3. Hand the delegated implementer ONLY the contracted plan and explicit stop triggers.
 
@@ -28,7 +28,7 @@ Use this workflow when a **Strong model** owns the architecture/plan and delegat
 - **Never consult the Advisor casually**: Only invoke `gate_ask_advisor` / `review-gate advisor` on one of **3 structural triggers**:
   1. `repeated_verify_failure`: the exact same build/test failure persisted across **2** local repair attempts.
   2. `scope_or_api_conflict`: implementing the spec genuinely requires touching a file/API outside `allowed_files`.
-  3. `final_spec_check`: `verify_cmd` is green and implementation is ready for final spec-compliance verification.
+  3. `final_spec_check`: implementation is ready for final spec verification. The gate checks `verify_cmd` before invoking the advisor.
 - **Stop immediately on `TAKEOVER_REQUIRED`**:
   - Triggered deterministically when `advisor_calls >= max_advisor_calls` (default `2`), when the same normalized `blocker_fingerprint` persists after prior coaching, or when the Advisor returns `decision: "takeover_now"`.
   - Do NOT keep guessing or re-asking. Report exact state and hand control back to the Strong model.
@@ -38,7 +38,7 @@ Use this workflow when a **Strong model** owns the architecture/plan and delegat
 - **If Advisor returns `amend_contract`**: Orchestrator/human reviews proposed `amended_allowed_files` and explicitly runs `gate_amend` (implementers cannot self-amend).
 - **If status becomes `takeover_required`**:
   1. Run `gate_takeover` (moves status to `takeover_active`, lifting weak-implementer scope lock).
-  2. Strong model directly patches the hard module and verifies with `verify_cmd`.
+  2. Strong model directly patches the hard module. Let approval run the contract, or use `gate_verify` for earlier feedback.
 - **Completion**: Once spec alignment is confirmed, run `gate_approve` / `review-gate approve` (which deterministically verifies `verify_cmd` and Git-tree scope before marking `status = "approved"`), then run `gate_close` to record `final_outcome: "approved"` in `metrics.jsonl`, clear `active.json`, and prune `refs/agent-gate/<task_id>/*`.
 
 ## 4. Prompt Cache & Async Waiting Hygiene

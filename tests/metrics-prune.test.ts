@@ -327,6 +327,7 @@ describe("RCO metrics.jsonl telemetry & worktree-safe prune", () => {
         created_at: "2026-12-01T10:00:00Z",
         closed_at: "2026-12-01T10:03:00Z",
         duration_sec: 180,
+        verification: { runs: 2, hits: 1, duration_ms: 4200, failures: 1, timeouts: 1 },
         mode: "final_review",
         final_outcome: "approved",
         backend: "codex",
@@ -349,6 +350,8 @@ describe("RCO metrics.jsonl telemetry & worktree-safe prune", () => {
     assert.match(html, /var\(--card/);
     assert.match(html, /Model Comparison/);
     assert.match(html, /Outcome Mix/);
+    assert.match(html, /4200 ms/);
+    assert.equal(summary.verification.hit_rate, 0.3333);
     assert.match(html, /P0 Convergence Trajectory/);
 
     const md = renderMetricsMarkdown(summary, sampleRecords);

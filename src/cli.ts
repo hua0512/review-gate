@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import { PLAN_RUNNERS, planVerification } from "./core/verification.ts";
 import { parseArgs } from "node:util";
 import {
   amendTask,
@@ -15,6 +16,7 @@ import {
   recordReview,
   reviewDiff,
   takeoverTask,
+  verifyTask,
 } from "./core/engine.ts";
 import {
   installPiExtension,
@@ -57,8 +59,12 @@ function printHelp(): void {
 Usage:
   review-gate <command> [options]
 
+Verification options for init/amend: --verify-timeout SECONDS (default 120), --verify-cache SECONDS (default 0, max 3600)
+
 Commands:
   init            Create task, snapshot base_tree, bind worktree active_task
+  plan            Suggest focused checks (--runner cargo|nextest|shell [--file PATH ...] [--concurrency N])
+  verify          Check scope and run the fixed command without reviewing (--fresh ignores a receipt)
   amend           Update contract/runner on an active task
   takeover        Transition task to takeover_active (lifts implementer scope lock)
   approve         Mode 1: Verify contract (verify_cmd + Git scope) and mark approved
@@ -67,7 +73,7 @@ Commands:
   check-scope     Check --file <path> or --git working tree against contract
   hook-pre-tool-use  Optional Claude/Codex PreToolUse hook adapter (reads stdin JSON)
   advisor         Mode 1: Consult Strong Advisor under budget & stagnation cap
-  review          Mode 2: Run verify_cmd + scope + diff + backend Strong Review
+  review          Mode 2: Check scope + diff, then verify_cmd + backend Strong Review
   prepare         Mode 2 (gate-only): Prepare locked review prompt + {round, tree_sha, nonce}
   record          Mode 2 (gate-only): Validate & record external reviewer JSON verdict
   metrics         Summarize RCO telemetry (--format json|markdown|html [--out <file>] [--open])
@@ -164,6 +170,34 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "plan") {
+    const { values } = parseArgs({ args: rest, options: {
+      cwd: { type: "string" }, "task-id": { type: "string" },
+      runner: { type: "string" }, file: { type: "string", multiple: true },
+      concurrency: { type: "string" },
+    } });
+    const result = planVerification(resolveRepoContext(values.cwd), {
+      runner: assertEnum(values.runner, PLAN_RUNNERS, "--runner"),
+      task_id: values["task-id"], files: values.file,
+      concurrency: values.concurrency === undefined ? 1 : Number(values.concurrency),
+    });
+    printJson(result);
+    if (!result.ok) process.exitCode = 2;
+    return;
+  }
+
+  if (command === "verify") {
+    const { values } = parseArgs({ args: rest, options: {
+      cwd: { type: "string" }, "task-id": { type: "string" }, fresh: { type: "boolean" },
+    } });
+    const result = await verifyTask(resolveRepoContext(values.cwd), {
+      task_id: values["task-id"], fresh: values.fresh,
+    });
+    printJson(result);
+    if (!result.ok) process.exitCode = 2;
+    return;
+  }
+
   if (command === "init") {
     const parsed = parseArgs({
       args: rest,
@@ -173,6 +207,8 @@ async function main(): Promise<void> {
         mode: { type: "string" },
         spec: { type: "string" },
         verify: { type: "string" },
+        "verify-timeout": { type: "string" },
+        "verify-cache": { type: "string" },
         "non-goal": { type: "string", multiple: true },
         allow: { type: "string", multiple: true },
         "protect-test": { type: "string", multiple: true },
@@ -206,6 +242,8 @@ async function main(): Promise<void> {
       contract: {
         spec_summary: spec,
         verify_cmd: verify,
+        verify_timeout_sec: parsed.values["verify-timeout"] === undefined ? undefined : Number(parsed.values["verify-timeout"]),
+        verify_cache_sec: parsed.values["verify-cache"] === undefined ? undefined : Number(parsed.values["verify-cache"]),
         non_goals: parsed.values["non-goal"] ?? [],
         allowed_files: parsed.values.allow ?? [],
         protected_tests: parsed.values["protect-test"] ?? [],
@@ -234,6 +272,8 @@ async function main(): Promise<void> {
         "task-id": { type: "string" },
         spec: { type: "string" },
         verify: { type: "string" },
+        "verify-timeout": { type: "string" },
+        "verify-cache": { type: "string" },
         "non-goal": { type: "string", multiple: true },
         allow: { type: "string", multiple: true },
         "protect-test": { type: "string", multiple: true },
@@ -247,6 +287,8 @@ async function main(): Promise<void> {
     const ctx = resolveRepoContext(parsed.values.cwd);
     const contractPatch: Record<string, unknown> = {};
     if (parsed.values.spec !== undefined) contractPatch.spec_summary = parsed.values.spec;
+    if (parsed.values["verify-timeout"] !== undefined) contractPatch.verify_timeout_sec = Number(parsed.values["verify-timeout"]);
+    if (parsed.values["verify-cache"] !== undefined) contractPatch.verify_cache_sec = Number(parsed.values["verify-cache"]);
     if (parsed.values.verify !== undefined) contractPatch.verify_cmd = parsed.values.verify;
     if (parsed.values["non-goal"] !== undefined) contractPatch.non_goals = parsed.values["non-goal"];
     if (parsed.values.allow !== undefined) contractPatch.allowed_files = parsed.values.allow;

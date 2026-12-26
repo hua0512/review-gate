@@ -89,13 +89,36 @@ export const RunnerConfigSchema = z
 
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 
+export const VerifyOptionsSchema = {
+  verify_timeout_sec: z.number().int().positive().max(86400).optional(),
+  verify_cache_sec: z.number().int().min(0).max(3600).optional(),
+};
+
+export const VerificationStatsSchema = z.object({
+  runs: z.number().int().nonnegative().default(0),
+  hits: z.number().int().nonnegative().default(0),
+  failures: z.number().int().nonnegative().default(0),
+  timeouts: z.number().int().nonnegative().default(0),
+  duration_ms: z.number().nonnegative().default(0),
+}).strict();
+
+export const VerificationSchema = z.object({
+  stats: VerificationStatsSchema.default({}),
+  receipt: z.object({
+    key: z.string().regex(/^[0-9a-f]{64}$/),
+    finished_ms: z.number().int().nonnegative(),
+    duration_ms: z.number().nonnegative(),
+  }).strict().nullable().default(null),
+}).strict();
+
 export const TaskContractSchema = z
   .object({
     spec_summary: z.string().min(1),
     non_goals: z.array(z.string()).default([]),
     allowed_files: z.array(z.string()).default([]),
     protected_tests: z.array(z.string()).default([]),
-    verify_cmd: z.string().min(1),
+    verify_cmd: z.string().trim().min(1),
+    ...VerifyOptionsSchema,
   })
   .strict();
 
@@ -132,6 +155,7 @@ export const TaskStateSchema = z
     updated_at: z.string().min(1),
     runner: RunnerConfigSchema,
     contract: TaskContractSchema,
+    verification: VerificationSchema.default({}),
     git: z
       .object({
         base_tree: z.string().regex(/^[0-9a-f]{40}$/i),

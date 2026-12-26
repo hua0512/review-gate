@@ -202,6 +202,8 @@ describe("backends, OpenAI-strict schemas, stdin piping & MCP role filtering", (
     for (const hidden of [
       "gate_init",
       "gate_amend",
+      "gate_plan",
+      "gate_verify",
       "gate_takeover",
       "gate_approve",
       "gate_close",

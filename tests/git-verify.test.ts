@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import {
 } from "../src/core/git.ts";
 import { installSharedSkills } from "../src/core/install-skills.ts";
 import { readActivePointer, resolveRepoContext } from "../src/core/state.ts";
+import { planVerification } from "../src/core/verification.ts";
 import { runVerifyCommand } from "../src/core/verify.ts";
 
 const tempDirs: string[] = [];
@@ -131,6 +132,30 @@ describe("git snapshots, worktree isolation, diff caps, verify runner & skill in
     });
   });
 
+  it("plans the active task's nested Cargo test targets without changing its verification contract", (t) => {
+    if (spawnSync("cargo", ["-V"], { stdio: "ignore" }).status !== 0) {
+      t.skip("Cargo is unavailable");
+      return;
+    }
+    const dir = createGitRepo();
+    const ctx = resolveRepoContext(dir);
+    fs.writeFileSync(path.join(dir, "Cargo.toml"), '[package]\nname="sample"\nversion="0.1.0"\nedition="2021"\n');
+    const flow = path.join(dir, "tests", "flows");
+    fs.mkdirSync(flow, { recursive: true });
+    fs.writeFileSync(path.join(flow, "main.rs"), "mod api;");
+    initTask(ctx, {
+      task_id: "rust", mode: "final_review",
+      contract: { spec_summary: "Exercise the API", verify_cmd: "cargo nextest run --workspace" },
+    });
+    fs.writeFileSync(path.join(flow, "api.rs"), "#[test] fn api() {}");
+    fs.appendFileSync(path.join(flow, "main.rs"), "\n");
+    const plan = planVerification(ctx, { runner: "nextest" });
+    assert.deepEqual(plan.commands, [["cargo", "nextest", "run", "-p", "sample", "--test", "flows"]]);
+    assert.equal(planVerification(ctx, { runner: "shell" }).verify_cmd, "cargo nextest run --workspace");
+    fs.writeFileSync(path.join(dir, "Cargo.lock"), "");
+    assert.deepEqual(planVerification(ctx, { runner: "cargo" }).commands, [["cargo", "test", "--workspace"]]);
+  });
+
   it("injects CI=1 and terminates hung verify_cmd process tree on timeout", async () => {
     const dir = createGitRepo();
     const ciCmd =
@@ -159,11 +184,12 @@ describe("git snapshots, worktree isolation, diff caps, verify runner & skill in
 
     const res = installSharedSkills({ homeDir: fakeHome, force: true });
     assert.deepEqual(res.installedSkills.sort(), [
+      "cargo-fast-feedback",
       "final-strong-review",
       "review-gate-metrics",
       "strong-plan-weak-impl",
     ]);
-    assert.equal(res.links.length, 6);
+    assert.equal(res.links.length, 8);
 
     for (const link of res.links) {
       const skillFile = path.join(link.linkPath, "SKILL.md");

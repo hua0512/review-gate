@@ -54,12 +54,15 @@ review-gate/
 │   │   ├── state.ts           # Atomic read/write under <git-dir>/agent-gate/ + per-worktree active.json pointer
 │   │   ├── scope.ts           # Realpath + nocase glob matcher + implicit build/test manifest protection
 │   │   ├── git.ts             # Temp GIT_INDEX_FILE write-tree snapshots, pinned refs, diff slicing & payload caps
+│   │   ├── verification.ts    # Target planning, task locking, evidence and counters
 │   │   ├── verify.ts          # pwsh / bash verify_cmd runner with CI=1, output truncation & process-tree kill
 │   │   ├── engine.ts          # Deterministic Mode 1 & Mode 2 state transitions, fingerprinting & lifecycle ops
 │   │   └── backends.ts        # Pluggable runners: codex exec | claude -p | gate_only (stdin piping, anti-recursion)
-│   ├── cli.ts                 # CLI: init | amend | takeover | close | status | check-scope | advisor | review | prepare | record
+│   ├── cli.ts                 # CLI: plan | init | verify | amend | takeover | close | status | check-scope | advisor | review | prepare | record
 │   └── mcp.ts                 # Thin MCP stdio server with --role orchestrator | implementer tool filtering
 ├── skills/
+│   ├── cargo-fast-feedback/            # Rust target and resource planner
+│   ├── review-gate-metrics/SKILL.md    # Verification and review statistics
 │   ├── strong-plan-weak-impl/SKILL.md   # Mode 1 SOP & plan contract template
 │   └── final-strong-review/SKILL.md     # Mode 2 SOP, P0/P1 rubric & verify-only protocol
 ├── extensions/                # [Phase 2]
@@ -98,7 +101,9 @@ review-gate/
     "non_goals": ["string"],
     "allowed_files": ["glob patterns"],
     "protected_tests": ["glob patterns"],
-    "verify_cmd": "string"
+    "verify_cmd": "string",
+    "verify_timeout_sec": 120,
+    "verify_cache_sec": 0
   },
   "git": {
     "base_tree": "40-hex git tree sha",
@@ -154,7 +159,11 @@ review-gate/
   - **Implicit build/test manifest protection** (`package.json`, `tsconfig*.json`, `Cargo.toml`, `pyproject.toml`, `vitest.config.*`, `jest.config.*`, `pytest.ini`, `.github/workflows/**`) unless explicitly listed in `contract.allowed_files` (prevents weak implementers from neutering `verify_cmd`).
 - **Role of Phase 2 Client Hooks**: `PreToolUse` (Claude Code `settings.json`, Codex `hooks.json` — noting Codex does not fire `PreToolUse` on `apply_patch` and T3 `delegate_task` has no `PreToolUse`) and Pi `tool_call` are strictly **file-path-only (`Write`/`Edit`) fast-fail UX hints**, active ONLY when `active_task` exists AND `mode === "advisor_impl"` AND `status === "in_progress"`.
 
-#### Verification Runner (`src/core/verify.ts`)
+#### Verification Runner (`src/core/verification.ts` and `src/core/verify.ts`)
+
+- The Cargo planner suggests targets from the task diff or explicit file paths. It never rewrites the command contract.
+- Verification runs under an exclusive task lock. Optional successful receipts and counters live in the task state. Compare snapshots before and after executing. Discard receipts on errors, amendment or takeover.
+- `verify_timeout_sec` controls command execution independently of the reviewer. `verify_cache_sec` defaults to zero. See the [verification guide](verification.zh-CN.md) for reuse constraints.
 - Executes `contract.verify_cmd` with `shell: false`:
   - Windows: `pwsh -NoProfile -NonInteractive -Command <verify_cmd>` (never `cmd.exe`).
   - POSIX / WSL: `bash -lc <verify_cmd>`.
@@ -194,12 +203,12 @@ review-gate/
 
 #### Mode 2 (`review_diff` OR Gate-Only `prepare_review` + `record_review`)
 1. **Mandatory Pre-Review Gate**:
-   - Runs `verify_cmd` first; non-zero exit returns `PRECHECK_FAILED` without invoking reviewer or burning a round.
    - Runs authoritative Git-tree scope check (if `allowed_files` / `protected_tests` configured).
    - Snapshots `current_tree`:
      - On Round 1: if `current_tree === base_tree` OR `git diff --ignore-cr-at-eol <base_tree> <current_tree>` is empty → reject with `NO_CHANGES_SINCE_BASE` (do not burn Round 1; prevents pure CRLF churn from wasting a round).
      - On Round 2: if `current_tree === r1_tree` OR `git diff --ignore-cr-at-eol <r1_tree> <current_tree>` is empty → reject with `NO_CHANGES_SINCE_R1` (do not burn Round 2).
    - If `review_round >= max_review_rounds` (=2) → **hard-reject** with terminal error pointing to current escalation status.
+   - After scope and diff checks, verify the same tree. A non-zero exit returns `PRECHECK_FAILED` without invoking the reviewer or burning a round.
 2. **OpenAI-Strict `ReviewVerdict` JSON Schema** (every object sets `"additionalProperties": false` and lists all keys in `"required"`):
    ```json
    {
@@ -281,7 +290,7 @@ review-gate/
 
 #### Skill Installation Across Windows + WSL
 - Canonical directory:
-  - Windows native: `%USERPROFILE%\.agents\skills\{strong-plan-weak-impl,final-strong-review}\SKILL.md`, linked to `%USERPROFILE%\.claude\skills\` and `%USERPROFILE%\.pi\agent\skills\` via **unprivileged NTFS directory junctions** (`fs.symlink(target, link, "junction")`).
+  - Windows native: `%USERPROFILE%\.agents\skills\<name>\SKILL.md`, linked to `%USERPROFILE%\.claude\skills\` and `%USERPROFILE%\.pi\agent\skills\` via **unprivileged NTFS directory junctions** (`fs.symlink(target, link, "junction")`).
   - WSL / Linux / macOS: separate POSIX symlinks under `$HOME/.agents/skills/` → `$HOME/.claude/skills/` and `$HOME/.pi/agent/skills/` (kept independent from Windows `%USERPROFILE%` paths when using WSL).
 
 ---

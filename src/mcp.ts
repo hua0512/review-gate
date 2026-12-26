@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import { PLAN_RUNNERS, planVerification } from "./core/verification.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
@@ -19,12 +20,14 @@ import {
   recordReview,
   reviewDiff,
   takeoverTask,
+  verifyTask,
   type EngineDeps,
 } from "./core/engine.ts";
 import {
   ADVISOR_TRIGGERS,
   BACKEND_KINDS,
   TASK_MODES,
+  VerifyOptionsSchema,
 } from "./core/schema.ts";
 import {
   defaultMetricsOutPath,
@@ -68,9 +71,9 @@ const DEFAULT_PROGRESS_INTERVAL_MS = 15_000;
 
 const SERVER_INSTRUCTIONS: Record<McpRole, string> = {
   orchestrator:
-    "Deterministic multi-model plan/review gate (tools: gate_*). Use for bounded Mode 1 strong-advisor/weak-implementer contracts (gate_init, gate_check_scope, gate_ask_advisor, gate_amend, gate_takeover, gate_approve, gate_close), bounded Mode 2 2-round final code review (gate_init, gate_review_diff, or gate_prepare_review + gate_record_review for gate_only/T3 delegate_task), and telemetry/maintenance (gate_status, gate_metrics, gate_prune).",
+    "Deterministic multi-model plan/review gate (tools: gate_*). Use gate_plan to scope Cargo tests and gate_verify for optional standalone verification. Use for bounded Mode 1 strong-advisor/weak-implementer contracts (gate_init, gate_check_scope, gate_ask_advisor, gate_amend, gate_takeover, gate_approve, gate_close), bounded Mode 2 2-round final code review (gate_init, gate_review_diff, or gate_prepare_review + gate_record_review for gate_only/T3 delegate_task), and telemetry/maintenance (gate_status, gate_metrics, gate_prune).",
   implementer:
-    "Implementer-scoped review-gate tools (gate_status, gate_check_scope, gate_ask_advisor, gate_review_diff). Check scope before editing, consult gate_ask_advisor on structural blockers, or trigger gate_review_diff after verify_cmd passes.",
+    "Implementer-scoped review-gate tools (gate_status, gate_check_scope, gate_ask_advisor, gate_review_diff). Check scope before editing, consult gate_ask_advisor on structural blockers, or trigger gate_review_diff to verify and review.",
 };
 
 async function withProgressHeartbeat<T>(
@@ -334,7 +337,7 @@ export function createReviewGateMcpServer(
 
   register(
     "gate_review_diff",
-    "Mode 2 (unified backend): Run verify_cmd, scope check, immutable Git tree snapshot, and clean-slate Strong Model review (max 2 rounds).",
+    "Mode 2 (unified backend): Check scope and diff, verify the same tree, and clean-slate Strong Model review (max 2 rounds).",
     {
       cwd: z.string().optional(),
       task_id: z.string().optional(),
@@ -357,6 +360,26 @@ export function createReviewGateMcpServer(
   // --- Orchestrator-only tools (hidden from --role implementer to prevent self-approval or contract tampering) ---
   if (role === "orchestrator") {
     register(
+      "gate_plan",
+      "Suggest Rust checks from repository-relative files or the active task diff, or show the fixed shell contract.",
+      {
+        cwd: z.string().optional(), task_id: z.string().optional(),
+        runner: z.enum(PLAN_RUNNERS), files: z.array(z.string().min(1)).optional(),
+        concurrency: z.number().int().positive().optional(),
+      },
+      args => planVerification(resolveRepoContext(args.cwd ?? defaultCwd), args),
+      { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+    );
+
+    register(
+      "gate_verify",
+      "Verify an active task without approval or a review round. Set fresh to bypass successful result reuse.",
+      { cwd: z.string().optional(), task_id: z.string().optional(), fresh: z.boolean().optional() },
+      args => verifyTask(resolveRepoContext(args.cwd ?? defaultCwd), args, deps),
+      { emitHeartbeat: true, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } },
+    );
+
+    register(
       "gate_init",
       "Initialize a review-gate task in <git-dir>/agent-gate/, snapshot base_tree, and bind worktree active_task.",
       {
@@ -365,6 +388,7 @@ export function createReviewGateMcpServer(
         mode: z.enum(TASK_MODES),
         spec_summary: z.string().min(1),
         verify_cmd: z.string().min(1),
+        ...VerifyOptionsSchema,
         non_goals: z.array(z.string()).optional(),
         allowed_files: z.array(z.string()).optional(),
         protected_tests: z.array(z.string()).optional(),
@@ -382,6 +406,8 @@ export function createReviewGateMcpServer(
           contract: {
             spec_summary: args.spec_summary,
             verify_cmd: args.verify_cmd,
+            verify_timeout_sec: args.verify_timeout_sec,
+            verify_cache_sec: args.verify_cache_sec,
             non_goals: args.non_goals,
             allowed_files: args.allowed_files,
             protected_tests: args.protected_tests,
@@ -414,6 +440,7 @@ export function createReviewGateMcpServer(
         task_id: z.string().optional(),
         spec_summary: z.string().min(1).optional(),
         verify_cmd: z.string().min(1).optional(),
+        ...VerifyOptionsSchema,
         non_goals: z.array(z.string()).optional(),
         allowed_files: z.array(z.string()).optional(),
         protected_tests: z.array(z.string()).optional(),
@@ -426,6 +453,8 @@ export function createReviewGateMcpServer(
         const ctx = resolveRepoContext(args.cwd ?? defaultCwd);
         const contractPatch: Record<string, unknown> = {};
         if (args.spec_summary !== undefined) contractPatch.spec_summary = args.spec_summary;
+        if (args.verify_timeout_sec !== undefined) contractPatch.verify_timeout_sec = args.verify_timeout_sec;
+        if (args.verify_cache_sec !== undefined) contractPatch.verify_cache_sec = args.verify_cache_sec;
         if (args.verify_cmd !== undefined) contractPatch.verify_cmd = args.verify_cmd;
         if (args.non_goals !== undefined) contractPatch.non_goals = args.non_goals;
         if (args.allowed_files !== undefined) contractPatch.allowed_files = args.allowed_files;
@@ -488,6 +517,7 @@ export function createReviewGateMcpServer(
         return await approveTask(ctx, { task_id: args.task_id }, deps);
       },
       {
+        emitHeartbeat: true,
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,
@@ -521,7 +551,7 @@ export function createReviewGateMcpServer(
 
     register(
       "gate_prepare_review",
-      "Mode 2 (gate-only / T3 delegate_task): Run verify_cmd + scope check, snapshot tree, issue {round, tree_sha, nonce, prompt, schema}.",
+      "Mode 2 (gate-only / T3 delegate_task): Check scope and diff, verify the same tree, issue {round, tree_sha, nonce, prompt, schema}.",
       {
         cwd: z.string().optional(),
         task_id: z.string().optional(),
@@ -531,6 +561,7 @@ export function createReviewGateMcpServer(
         return await prepareReview(ctx, { task_id: args.task_id }, deps);
       },
       {
+        emitHeartbeat: true,
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,

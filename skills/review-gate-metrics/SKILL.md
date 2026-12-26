@@ -19,6 +19,8 @@ Use this skill whenever the user wants to inspect **review-gate telemetry** (Mod
     This writes a standalone dark/light-adaptive HTML report to the OS temp directory (never polluting the git working tree) and opens it in the system default browser automatically across Windows, macOS, Linux, and WSL.
   - **Raw data export**: Call `review-gate metrics --format json --out <path>` or inspect `<git-dir>/agent-gate/metrics.jsonl`.
 
+For verification latency, inspect `summary.verification` on closed tasks. Report actual runs and their cumulative duration, reuse count and rate, failures and timeouts. Timeouts are a subset of failures. Never count a hit as a measured duration saving.
+
 ## 2. Pruning Stale Tasks & Orphan Refs
 
 When the user asks to clean up old tasks or unused git refs:

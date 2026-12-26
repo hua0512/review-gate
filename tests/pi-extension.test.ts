@@ -81,6 +81,8 @@ describe("Pi native extension & portable installer shim", () => {
     const ext = createPiReviewGateExtension();
     ext(fakePi);
 
+    assert.ok(tools.has("gate_plan"));
+    assert.ok(tools.has("gate_verify"));
     assert.ok(tools.has("gate_status"));
     assert.ok(tools.has("gate_ask_advisor"));
     assert.ok(tools.has("gate_review_diff"));
